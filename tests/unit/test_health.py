@@ -55,6 +55,32 @@ def test_missing_chat_model_is_named_with_the_fix(monkeypatch):
     ]
 
 
+CLAUDE = {"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag", "LLM_PROVIDER": "anthropic"}
+
+
+def test_claude_needs_only_the_embedding_model_from_ollama_and_a_key(monkeypatch):
+    monkeypatch.setattr(health, "urlopen", ollama_with("nomic-embed-text:latest"))  # no gemma3:4b
+    assert health.check_services(get_settings({**CLAUDE, "ANTHROPIC_API_KEY": "sk-ant-x"}),
+                                 need_chat_model=True) == []
+
+
+def test_claude_without_a_key_says_how_to_fix_it(monkeypatch):
+    monkeypatch.setattr(health, "urlopen", ollama_with("nomic-embed-text:latest"))
+    assert health.check_services(get_settings(CLAUDE), need_chat_model=True) == [
+        "ANTHROPIC_API_KEY is not set. Add your Claude API key to .env (LLM_PROVIDER is anthropic)."
+    ]
+    assert health.check_services(get_settings(CLAUDE), need_chat_model=False) == []  # ingest doesn't need it
+
+
+def test_claude_without_the_sdk_says_how_to_install_it(monkeypatch):
+    monkeypatch.setattr(health, "urlopen", ollama_with("nomic-embed-text:latest"))
+    monkeypatch.setattr(health, "find_spec", lambda name: None)
+    assert health.check_services(get_settings({**CLAUDE, "ANTHROPIC_API_KEY": "sk-ant-x"}),
+                                 need_chat_model=True) == [
+        "The anthropic package is not installed. Run: pip install -e \".[anthropic]\""
+    ]
+
+
 def test_chat_model_not_needed_for_ingest(monkeypatch):
     monkeypatch.setattr(health, "urlopen", ollama_with("nomic-embed-text:latest"))
     assert health.check_services(SETTINGS, need_chat_model=False) == []

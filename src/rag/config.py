@@ -6,8 +6,11 @@ from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
-SUPPORTED_PROVIDERS = {"ollama"}
+SUPPORTED_LLM_PROVIDERS = {"ollama", "anthropic"}
+SUPPORTED_EMBEDDING_PROVIDERS = {"ollama"}  # Anthropic offers no embeddings
 SUPPORTED_VECTOR_STORES = {"pgvector"}
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "anthropic": "claude-opus-5-5"}
 
 
 @dataclass(frozen=True)
@@ -39,6 +42,9 @@ class Settings:
     question_log: str | None  # file the API appends one JSON line per /chat question to (rag.question_log); None = off
     # The key the tags admin endpoints require in the X-Admin-Key header; None = admin disabled. Kept out of repr().
     admin_key: str | None = field(default=None, repr=False)
+    # With LLM_PROVIDER=anthropic: how much Claude thinks before answering (CLAUDE_EFFORTS), and the API key.
+    claude_effort: str = "medium"
+    anthropic_api_key: str | None = field(default=None, repr=False)
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -47,9 +53,10 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         load_dotenv()
         env = os.environ
 
+    llm_provider = env.get("LLM_PROVIDER") or "ollama"
     settings = Settings(
-        llm_provider=env.get("LLM_PROVIDER", "ollama"),
-        llm_model=env.get("LLM_MODEL", "gemma3:4b"),
+        llm_provider=llm_provider,
+        llm_model=env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, ""),
         embedding_provider=env.get("EMBEDDING_PROVIDER", "ollama"),
         embedding_model=env.get("EMBEDDING_MODEL", "nomic-embed-text"),
         ollama_base_url=env.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
@@ -70,6 +77,8 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         frontend_dist=(env.get("FRONTEND_DIST") or "").strip() or None,
         question_log=(env.get("QUESTION_LOG") or "").strip() or None,
         admin_key=(env.get("ADMIN_KEY") or "").strip() or None,
+        claude_effort=(env.get("CLAUDE_EFFORT") or "medium").strip().lower(),
+        anthropic_api_key=(env.get("ANTHROPIC_API_KEY") or "").strip() or None,
     )
     _validate(settings)
     return settings
@@ -112,9 +121,15 @@ def _list(raw: str) -> tuple[str, ...]:
 
 
 def _validate(s: Settings) -> None:
-    for name, provider in (("LLM_PROVIDER", s.llm_provider), ("EMBEDDING_PROVIDER", s.embedding_provider)):
-        if provider not in SUPPORTED_PROVIDERS:
-            raise ValueError(f"{name} {provider!r} is not supported; use one of {sorted(SUPPORTED_PROVIDERS)}")
+    for name, provider, supported in (("LLM_PROVIDER", s.llm_provider, SUPPORTED_LLM_PROVIDERS),
+                                      ("EMBEDDING_PROVIDER", s.embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS)):
+        if provider not in supported:
+            raise ValueError(f"{name} {provider!r} is not supported; use one of {sorted(supported)}")
+    if s.llm_provider == "anthropic" and not s.llm_model.startswith("claude-"):
+        raise ValueError(f"LLM_MODEL {s.llm_model!r} is not a Claude model; set e.g. LLM_MODEL=claude-opus-5-5, "
+                         "or remove the line to use that default")
+    if s.claude_effort not in CLAUDE_EFFORTS:
+        raise ValueError(f"CLAUDE_EFFORT must be one of {', '.join(CLAUDE_EFFORTS)}, got {s.claude_effort!r}")
     if s.vector_store not in SUPPORTED_VECTOR_STORES:
         raise ValueError(
             f"VECTOR_STORE {s.vector_store!r} is not supported; use one of {sorted(SUPPORTED_VECTOR_STORES)}"

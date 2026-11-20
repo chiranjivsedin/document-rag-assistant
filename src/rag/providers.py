@@ -35,7 +35,19 @@ def get_chat_model(settings: Settings) -> BaseChatModel:
         # temperature 0: answers about documentation should be consistent, not creative
         return ChatOllama(model=settings.llm_model, base_url=settings.ollama_base_url, temperature=0,
                           keep_alive=_keep_alive_seconds(settings))
+    if settings.llm_provider == "anthropic":
+        import anthropic
+
+        from rag.claude import ClaudeChatModel
+
+        # The SDK retries connection errors, 429 and 5xx itself (twice, with backoff).
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=CLAUDE_TIMEOUT_SECONDS)
+        return ClaudeChatModel(model=settings.llm_model, effort=settings.claude_effort, client=client)
     raise ValueError(f"Unsupported LLM provider: {settings.llm_provider!r}")
+
+
+# An answer normally takes seconds; this only stops a stuck call from holding a request for the SDK's 10 minutes.
+CLAUDE_TIMEOUT_SECONDS = 120
 
 
 def get_embeddings(settings: Settings) -> Embeddings:
@@ -75,20 +87,41 @@ def get_keyword_search(settings: Settings) -> KeywordSearch | None:
 
 
 def unavailable_errors() -> tuple[type[Exception], ...]:
-    """Exceptions meaning Ollama or the database couldn't be reached (refused, timed out, dropped)."""
+    """Exceptions meaning Ollama, the Claude API or the database couldn't be reached (refused, timed out,
+    dropped)."""
     import psycopg
     from sqlalchemy.exc import InterfaceError, OperationalError
 
     # OSError covers the Ollama client's ConnectionError and asyncpg's refused/timed-out connections.
-    return (OSError, psycopg.OperationalError, OperationalError, InterfaceError)
+    errors: tuple[type[Exception], ...] = (OSError, psycopg.OperationalError, OperationalError, InterfaceError)
+    anthropic = _anthropic()
+    if anthropic is not None:
+        errors += (anthropic.APIConnectionError,)  # includes APITimeoutError
+    return errors
 
 
 def model_errors() -> tuple[type[Exception], ...]:
-    """Exceptions meaning the model service was reached but the call failed (e.g. not enough memory)."""
+    """Exceptions meaning the model service was reached but the call failed (e.g. not enough memory, a bad API
+    key, rate limits, or Claude declining)."""
     import httpx
     from ollama import ResponseError
 
-    return (ResponseError, httpx.HTTPError)
+    from rag.claude import ClaudeIncomplete
+
+    errors: tuple[type[Exception], ...] = (ResponseError, httpx.HTTPError, ClaudeIncomplete)
+    anthropic = _anthropic()
+    if anthropic is not None:
+        errors += (anthropic.APIStatusError,)
+    return errors
+
+
+def _anthropic():
+    """The Anthropic SDK module, or None where the optional "anthropic" dependencies aren't installed."""
+    try:
+        import anthropic
+    except ImportError:
+        return None
+    return anthropic
 
 
 def _pgvector_store(settings: Settings, embeddings: Embeddings) -> VectorStore:

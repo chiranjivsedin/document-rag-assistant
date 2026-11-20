@@ -69,6 +69,32 @@ def test_error_groups_cover_the_backends_failures():
     assert not isinstance(ollama.ResponseError("x"), unavailable)
 
 
+def test_claude_chat_model_uses_settings():
+    from rag.claude import ClaudeChatModel
+
+    settings = get_settings({"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-test", "CLAUDE_EFFORT": "low"})
+    chat = get_chat_model(settings)
+    assert isinstance(chat, ClaudeChatModel)
+    assert (chat.model, chat.effort) == ("claude-opus-5-5", "low")
+    assert chat.client.api_key == "sk-ant-test"
+
+
+def test_claude_errors_map_to_unavailable_and_model_failed():
+    import anthropic
+    import httpx2
+
+    from rag.claude import ClaudeIncomplete
+    from rag.providers import model_errors, unavailable_errors
+
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    assert isinstance(anthropic.APIConnectionError(request=request), unavailable_errors())
+    assert isinstance(anthropic.APITimeoutError(request=request), unavailable_errors())
+    too_many = anthropic.RateLimitError("slow down", response=httpx2.Response(429, request=request), body=None)
+    bad_key = anthropic.AuthenticationError("bad key", response=httpx2.Response(401, request=request), body=None)
+    for error in (too_many, bad_key, ClaudeIncomplete("declined")):
+        assert isinstance(error, model_errors()) and not isinstance(error, unavailable_errors())
+
+
 def test_keyword_search_is_bound_to_the_database_and_table():
     from rag import providers
     from rag.providers import METADATA_COLUMNS, get_keyword_search

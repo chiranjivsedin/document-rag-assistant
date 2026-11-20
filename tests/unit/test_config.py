@@ -72,6 +72,34 @@ def test_unsupported_provider():
         get_settings({"LLM_PROVIDER": "azure"})
 
 
+def test_claude_settings():
+    s = get_settings({"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": " sk-ant-test-key "})
+    assert s.llm_provider == "anthropic"
+    assert s.llm_model == "claude-opus-5-5"  # the default model for Claude
+    assert s.claude_effort == "medium"
+    assert s.anthropic_api_key == "sk-ant-test-key"
+    assert "sk-ant-test-key" not in repr(s)  # never in a log line that prints the settings
+    assert get_settings({"LLM_PROVIDER": "anthropic", "LLM_MODEL": "claude-sonnet-5-5",
+                         "CLAUDE_EFFORT": "low"}).llm_model == "claude-sonnet-5-5"
+    assert get_settings({}).anthropic_api_key is None
+
+
+def test_claude_needs_a_claude_model_name():
+    # .env keeps LLM_MODEL=gemma3:4b from the Ollama days: switching only LLM_PROVIDER must say so, not fail later
+    with pytest.raises(ValueError, match="LLM_MODEL 'gemma3:4b' is not a Claude model"):
+        get_settings({"LLM_PROVIDER": "anthropic", "LLM_MODEL": "gemma3:4b"})
+
+
+def test_claude_effort_must_be_a_known_level():
+    with pytest.raises(ValueError, match="CLAUDE_EFFORT must be one of"):
+        get_settings({"LLM_PROVIDER": "anthropic", "CLAUDE_EFFORT": "extreme"})
+
+
+def test_anthropic_has_no_embeddings():
+    with pytest.raises(ValueError, match="EMBEDDING_PROVIDER 'anthropic' is not supported"):
+        get_settings({"EMBEDDING_PROVIDER": "anthropic"})
+
+
 @pytest.mark.parametrize("size, overlap", [("100", "100"), ("100", "-1"), ("0", "0")])
 def test_invalid_chunking(size, overlap):
     with pytest.raises(ValueError, match="CHUNK_"):
