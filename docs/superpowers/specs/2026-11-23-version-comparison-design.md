@@ -153,10 +153,11 @@ The tables are created on first use like the tag tables (no migrations), with a 
   - `kind` and `area` are known values;
   - versions in `deprecated_in` / `removed_in` are in the master Version list (otherwise empty).
 - **Storing:** a file's old rows are replaced in one transaction, so a failed run leaves the previous rows in place.
-- **Run by the operator, not automatically:** `scripts/extract_changes.py`.
-  - Without `--yes` it lists the files to process, estimates the tokens and cost, and stops.
-  - With `--yes` it runs and prints, per file, rows stored, rows dropped by validation, and the API usage.
-  - Uploads and ingestion never trigger it. A later admin endpoint or screen can wrap the same service function.
+- **Run by a person, never automatically** (decided 2026-11-23: "approved with the button"). Uploads and ingestion never trigger it. There are two ways to start it, both calling the same service function:
+  - **The "Prepare" button** on the Documents screen, for day-to-day use such as a new quarterly release note. See section 5.
+  - **The command-line script** `scripts/extract_changes.py`, for the first bulk run of all 36 notes and for re-runs.
+    - Without `--yes` it lists the files to process, estimates the tokens and cost, and stops.
+    - With `--yes` it runs and prints, per file, rows stored, rows dropped by validation, and the API usage.
 - **Model:** `claude-opus-5-5` by default for extraction. It's a one-time job where accuracy matters most, and Sonnet 5.5 can be set instead via a setting (e.g. `EXTRACTION_MODEL`). The builder may use the Message Batches API (half price, results within hours) if the SDK wrapper allows it cleanly.
 - **Cost (estimate, to confirm on the first real file):** about 800k input tokens and 300–500k output tokens (including thinking) for all 36 notes (31 platform + 5 Content Server). That is roughly $12–18 once on Opus 5.5, and about half that on Sonnet 5.5 or with batches.
 
@@ -228,6 +229,19 @@ The tables are created on first use like the tag tables (no migrations), with a 
   - No new screen.
 - `GET /health` doesn't change. Missing extraction shows as the coverage line, not as a service problem.
 
+**The "Prepare for comparison" button** (decided 2026-11-23):
+- **Status (open to everyone):** `GET /comparison/status` returns the release-notes files that need preparing (never prepared, changed since, or prepared with older settings), with an estimated cost, plus the last preparation job's result.
+- **Run (admin):** `POST /comparison/prepare`.
+  - Needs the header `X-Admin-Key` = `ADMIN_KEY`, exactly as the Tags admin endpoints do: an empty setting gives 403, a wrong or missing key gives 401.
+  - It starts a background job for the pending files only and returns 202 with a job id; `GET /comparison/prepare/{job_id}` reports `running`, `succeeded` + per-file report, or `failed` + error.
+  - It returns 409 if a preparation job is already running, and 503 if Claude isn't configured (`LLM_PROVIDER`/key).
+  - Like ingestion jobs, it lives in memory with one job at a time (one uvicorn worker).
+  - It doesn't run alongside an ingestion job: 409 if one is running, so the files don't change mid-read.
+- **Documents screen:** when anything is pending, a banner shows e.g. *"1 release note not prepared for comparison (26.5) · Prepare · about $0.50"*.
+  - **Prepare** asks for the admin key once per tab, reusing the Tags screen's session-only storage.
+  - While the job runs, the banner shows progress (file n of m), then the result: changes found, rows dropped, failures.
+  - With nothing pending, no banner.
+
 ### 6. Testing and acceptance
 
 - **Unit tests (fakes, no API key):**
@@ -267,7 +281,7 @@ The tables are created on first use like the tag tables (no migrations), with a 
 - Release notes only (the platform notes, plus the Content Server notes for 16.0–21.2). Fixed and known issues are excluded.
 - The Content Server notes are used for change rows as well as platform rows; their per-update sections are mapped to our versions (EP5 → 16.6).
 - Chat only, no separate Compare screen.
-- The extraction is run by the operator with a cost preview, never automatically on upload.
+- The extraction is started by a person with a cost preview, never automatically on upload. It runs from a "Prepare" button on the Documents screen (admin key) and from a script for bulk runs. The button was approved by the developer on 2026-11-23.
 - With Ollama, comparisons return the plain list without a summary.
 - Back-referencing notices count toward the version they name; repeated deprecation/removal notices are merged across releases, new/changed items only within one version; stale extractions are still used and flagged; platform support is "useful but rough" with a caveat (all from the builder check).
 
