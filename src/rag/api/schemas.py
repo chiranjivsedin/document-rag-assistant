@@ -204,3 +204,39 @@ class TagValueChange(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class PendingNote(BaseModel):
+    source: str
+    version: str
+    reason: Literal["new", "changed", "settings"]
+    estimated_cost: float = Field(description="Estimated US dollars to extract this file")
+
+
+class PrepareFileResult(BaseModel):
+    source: str
+    changes: int
+    platforms: int
+    dropped: int
+    error: str | None
+
+
+class PrepareJobResponse(BaseModel):
+    job_id: str
+    status: Literal["running", "succeeded", "failed"]
+    started_at: datetime
+    finished_at: datetime | None
+    done: int
+    total: int
+    results: list[PrepareFileResult]
+    error: str | None = Field(description="Set when status is failed")
+
+
+class ComparisonStatusResponse(BaseModel):
+    pending: list[PendingNote]
+    total_estimated_cost: float
+    last_job: PrepareJobResponse | None
+
+
+class PrepareStarted(BaseModel):
+    job_id: str

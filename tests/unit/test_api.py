@@ -118,6 +118,7 @@ def test_exposed_endpoints(client):
         "/documents", "/documents/{document_id}", "/documents/{document_id}/file",
         "/documents/{document_id}/tags",
         "/tags", "/tags/categories", "/tags/categories/{key}/values", "/tags/values/{value_id}",
+        "/comparison/status", "/comparison/prepare", "/comparison/prepare/{job_id}",
     }
     assert client.get("/docs").status_code == 200
 

@@ -18,10 +18,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langchain_core.documents import Document
 
+from rag.api.comparison import comparison_routes
 from rag.api.documents import UploadSizeLimit, document_routes
 from rag.api.errors import backend_failure
 from rag.api.frontend import serve_frontend
-from rag.api.jobs import IngestJob, IngestJobs, JobAlreadyRunning
+from rag.api.jobs import IngestJob, IngestJobs, JobAlreadyRunning, PrepareJobs
 from rag.api.tags import tag_routes
 from rag.api.schemas import (
     ChatRequest,
@@ -112,6 +113,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             return built["change_store"]
 
     jobs = IngestJobs()
+    prepare_jobs = PrepareJobs()
     question_log = QuestionLog(Path(settings.question_log)) if settings.question_log else None
 
     @app.exception_handler(Exception)
@@ -323,6 +325,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     app.include_router(document_routes(settings, get_library, jobs, start_indexing_if_idle))
     app.include_router(tag_routes(settings, get_tags))
+    app.include_router(comparison_routes(settings, get_change_store, get_tags, jobs, prepare_jobs))
     if settings.frontend_dist:
         serve_frontend(app, Path(settings.frontend_dist))  # last: it reserves the paths of the routes above
     return app
