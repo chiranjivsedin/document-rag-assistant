@@ -553,4 +553,23 @@ describe("ChatPage: filters from the master lists", () => {
     await user.click(within(sourceCards()[0]).getByRole("button"));
     expect(previewTags()).toEqual(["acme-dms", "version 1.0", "deprecated-features", "cited"]);
   });
+
+  it("renders each paragraph of a plain answer as its own answer-text block", async () => {
+    answer({ ...ANSWERED, answer: "First paragraph [1].\n\nSecond paragraph [2]." });
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("Q?");
+    await screen.findByText(/Second paragraph/);
+    const paragraphs = container.querySelectorAll("p.answer-text");
+    expect(Array.from(paragraphs).map((p) => p.textContent)).toEqual(["First paragraph [1].", "Second paragraph [2]."]);
+  });
+
+  it("says (1 release) and counts releases without notes", async () => {
+    answer({
+      ...COMPARISON,
+      comparison: { from: "24.1", to: "24.2", versions_covered: ["24.2"], versions_missing: ["24.1", "x", "y"] },
+    });
+    render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText("Compared 24.1 → 24.2 (1 release), 3 without release notes");
+  });
 });

@@ -32,4 +32,24 @@ describe("answerBlocks", () => {
       { kind: "paragraph", text: "Two" },
     ]);
   });
+
+  it("treats ##Heading without a space as a paragraph", () => {
+    expect(answerBlocks("##Heading")).toEqual([{ kind: "paragraph", text: "##Heading" }]);
+  });
+
+  it("skips empty headings and items", () => {
+    expect(answerBlocks("## \n- \n- A")).toEqual([{ kind: "item", text: "A" }]);
+  });
+
+  it("handles Windows line endings", () => {
+    expect(answerBlocks("## Removed\r\n- A [1]\r\n\r\nText\r\n")).toEqual([
+      { kind: "heading", text: "Removed" },
+      { kind: "item", text: "A [1]" },
+      { kind: "paragraph", text: "Text" },
+    ]);
+  });
+
+  it("keeps a citation-only line as a paragraph", () => {
+    expect(answerBlocks("[1]")).toEqual([{ kind: "paragraph", text: "[1]" }]);
+  });
 });

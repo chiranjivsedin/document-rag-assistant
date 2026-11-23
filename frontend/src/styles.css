@@ -1485,6 +1485,12 @@ textarea {
   line-height: 1.75;
 }
 
+.answer-text + .answer-text,
+.answer-list + .answer-text,
+.answer-text + .answer-list {
+  margin-top: 1em;
+}
+
 .answer-scope {
   margin-bottom: 10px;
 }

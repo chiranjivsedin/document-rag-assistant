@@ -242,7 +242,7 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
         {response.comparison && (
           <p className="hint answer-scope">
             Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}
-            releases)
+            {response.comparison.versions_covered.length === 1 ? "release" : "releases"})
             {response.comparison.versions_missing.length > 0 &&
               `, ${response.comparison.versions_missing.length} without release notes`}
           </p>

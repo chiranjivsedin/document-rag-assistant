@@ -11,13 +11,13 @@ export function answerBlocks(answer: string): Block[] {
     if (paragraph.length) blocks.push({ kind: "paragraph", text: paragraph.join("\n") });
     paragraph = [];
   };
-  for (const line of answer.split("\n")) {
+  for (const line of answer.split(/\r?\n/)) {
     if (line.startsWith("## ")) {
       flush();
-      blocks.push({ kind: "heading", text: line.slice(3).trim() });
+      if (line.slice(3).trim()) blocks.push({ kind: "heading", text: line.slice(3).trim() });
     } else if (line.startsWith("- ")) {
       flush();
-      blocks.push({ kind: "item", text: line.slice(2).trim() });
+      if (line.slice(2).trim()) blocks.push({ kind: "item", text: line.slice(2).trim() });
     } else if (line.trim() === "") {
       flush();
     } else {
