@@ -1,0 +1,97 @@
+import pytest
+
+from rag.comparison.question import ComparisonQuery, parse_comparison
+
+VERSIONS = ["16.0", "16.2", "16.4", "20.2", "23.1", "24.4", "25.1", "26.4"]
+
+
+@pytest.mark.parametrize("question", [
+    "difference between 16.2 and 24.4",
+    "what changed from 16.2 to 24.4?",
+    "24.4 vs 16.2",
+    "24.4 versus 16.2",
+    "upgrade from 16.2 to 24.4",
+    "how do 16.2 and 24.4 differ",
+    "what changed between 16.2 and 24.4.",
+    "what changed from 16.2 to 24.4.",
+])
+def test_two_versions_with_comparison_wording(question):
+    query = parse_comparison(question, VERSIONS)
+    assert query is not None
+    assert (query.low, query.high) == ("16.2", "24.4")
+
+
+def test_since_runs_to_the_latest_version():
+    query = parse_comparison("what's new since 23.1", VERSIONS)
+    assert (query.low, query.high) == ("23.1", "26.4")
+    assert query.only is None  # "what's new since X" means "what changed since X"
+
+
+def test_after_runs_to_the_latest_version():
+    query = parse_comparison("what changed after 25.1?", VERSIONS)
+    assert (query.low, query.high) == ("25.1", "26.4")
+
+
+def test_since_the_latest_version_is_not_a_comparison():
+    assert parse_comparison("what changed since 26.4", VERSIONS) is None
+
+
+def test_order_uses_numeric_sort_not_string_order():
+    query = parse_comparison("difference between 20.2 and 16.4", VERSIONS)
+    assert (query.low, query.high) == ("16.4", "20.2")
+
+
+def test_topic_keeps_the_rest_of_the_question():
+    query = parse_comparison("Smart View changes between 23.1 and 24.4", VERSIONS)
+    assert "Smart View" in query.topic
+    assert "23.1" not in query.topic and "24.4" not in query.topic
+    assert query.topic == "Smart View changes"
+
+
+def test_removed_only():
+    query = parse_comparison("what was removed between 16.2 and 24.4", VERSIONS)
+    assert query.only == "removed"
+    assert parse_comparison("what was discontinued from 16.2 to 24.4", VERSIONS).only == "removed"
+    assert parse_comparison("what was dropped from 16.2 to 24.4", VERSIONS).only == "removed"
+    assert parse_comparison("what is no longer supported from 16.2 to 24.4", VERSIONS).only == "removed"
+
+
+def test_new_only_needs_explicit_new_features():
+    query = parse_comparison("new features between 16.2 and 24.4", VERSIONS)
+    assert query.only == "new"
+    assert parse_comparison("what's new between 16.2 and 24.4", VERSIONS).only is None
+
+
+def test_removed_and_new_together_is_not_only():
+    assert parse_comparison("new features and removed ones between 16.2 and 24.4", VERSIONS).only is None
+
+
+def test_plain_comparison_has_no_only():
+    assert parse_comparison("difference between 16.2 and 24.4", VERSIONS).only is None
+
+
+def test_two_versions_without_comparison_wording_is_not_a_comparison():
+    assert parse_comparison("16.2 and 24.4 release notes", VERSIONS) is None
+
+
+@pytest.mark.parametrize("question", [
+    "what is new in 24.4",
+    "16.2",
+    "compare 116.2 and 24.4",
+    "difference between 16.2.4 and 24.4",
+    "difference between 24.4 and 24.4",
+    "",
+])
+def test_not_a_comparison(question):
+    assert parse_comparison(question, VERSIONS) is None
+
+
+def test_unknown_version_is_not_a_comparison():
+    assert parse_comparison("16.3 vs 24.4", VERSIONS) is None
+
+
+def test_result_is_a_frozen_dataclass():
+    query = parse_comparison("24.4 vs 16.2", VERSIONS)
+    assert isinstance(query, ComparisonQuery)
+    with pytest.raises(Exception):
+        query.low = "x"
