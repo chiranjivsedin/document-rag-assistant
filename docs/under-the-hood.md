@@ -285,6 +285,32 @@ POST /tags/categories, POST /tags/categories/{key}/values, PATCH /tags/values/{i
 - **Chat:** `service.tag_sources()` asks `sources_with_tags()` for the documents having, for every chosen category, one of its codes, and `retrieve()` limits both searches to those `source` paths (the vector store's `$in` filter, the keyword search's `= ANY`), next to the product / version / doc_type equality filters. An empty set answers "I don't know" without searching.
 - **The web app** loads the lists once (`TagsProvider`, `useTags()`), offers only their values in Upload, Documents, Chat and Release notes, and on the Tags screen asks for the admin key once per browser tab (kept in `sessionStorage`, sent only as the `X-Admin-Key` header).
 
+## Workflow 5: Version comparison (`src/rag/comparison/`)
+
+"What changed between 16.2 and 24.4?" can't be answered from three retrieved passages: the answer is spread over dozens of release notes. So the notes are read once, and questions are answered from the stored result.
+
+```
+scripts/extract_changes.py [--yes]   or   POST /comparison/prepare (admin key)      never started by upload or ingestion
+ └─ prepare_changes()                       service.py
+     ├─ pending_files()                     extract.py   release-notes + cs-release-notes files whose hash or fingerprint differs
+     ├─ 12-page batches → Claude (JSON)     claude.py    one page of overlap; quote must be on the page, else the row is dropped
+     └─ ChangeStore.replace_file()          store.py     release_changes, platform_support, prepared_files (one transaction per file)
+
+POST /chat  "differences between 16.2 and 24.4"
+ ├─ parse_comparison()                      question.py  two known versions + comparison wording, or "since X"; otherwise ordinary Chat
+ └─ compare()                               service.py
+     ├─ select_items()                      merge.py     rows whose effective version is in (from, to]; repeated notices merged
+     ├─ platform_diff()                     merge.py     no longer / newly supported, from the support matrices
+     ├─ coverage line                       answer.py    releases covered, missing, not prepared, re-extraction pending
+     └─ write_answer()                      answer.py    Claude summarises the numbered items; Ollama: plain grouped list, no model call
+```
+
+- **Extraction costs money, so a person starts it.** The script without `--yes` and the Prepare banner both show the files and an estimated cost first. It needs `LLM_PROVIDER=anthropic` and an API key; `EXTRACTION_MODEL` picks the model.
+- **Stale rows are still used.** If a file changed or the model settings did, the old rows keep answering and the coverage line says "re-extraction pending", so a settings change never turns every comparison into "no coverage".
+- **Rows count toward the version they name.** A later note saying "removed in 24.2" belongs to 24.2, not to the note's own version; a notice repeated across releases becomes one item with every citation.
+- **Sources are the cited items.** They carry their quote and page, and no distance.
+- **Rough edges.** Platform support names differ between releases, so that section carries a caveat; with Ollama the list is complete but not summarised.
+
 ## Things worth knowing
 
 - **Same embedding model on both sides.** Questions and chunks must be embedded by the same model, or the distances are meaningless. That's why the `embedding_model` column (the model plus the chunking, see `index_fingerprint()`) is stored on every row, and why changing it makes ingest redo every file.
