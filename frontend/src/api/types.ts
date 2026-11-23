@@ -148,3 +148,36 @@ export interface TagValueChange {
   active?: boolean;
   sort_order?: number;
 }
+
+/** A release note whose changes are not extracted yet (GET /comparison/status). */
+export interface PendingNote {
+  source: string;
+  version: string;
+  reason: string;
+  estimated_cost: number; // US dollars
+}
+
+export interface PrepareFileResult {
+  source: string;
+  changes: number;
+  platforms: number;
+  dropped: number;
+  error: string | null;
+}
+
+export interface PrepareJob {
+  job_id: string;
+  status: "running" | "succeeded" | "failed";
+  done: number;
+  total: number;
+  results: PrepareFileResult[];
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface ComparisonStatus {
+  pending: PendingNote[];
+  total_estimated_cost: number;
+  last_job: PrepareJob | null;
+}

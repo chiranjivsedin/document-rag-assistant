@@ -8,6 +8,7 @@ import { AlertIcon, CheckIcon, IndexIcon, RetryIcon } from "../../components/Ico
 import { type DeleteOutcome, DocumentTable } from "./DocumentTable";
 import { useTags } from "../tags/useTags";
 import { isWaiting, matchesSearch, STATUS_LABELS } from "./format";
+import { PrepareBanner } from "./PrepareBanner";
 import { UploadCard } from "./UploadCard";
 import { useDocuments } from "./useDocuments";
 
@@ -112,6 +113,8 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
           </dl>
         )}
       </section>
+
+      <PrepareBanner active={active} />
 
       <UploadCard
         tags={tags}

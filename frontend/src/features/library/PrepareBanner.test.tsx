@@ -1,0 +1,140 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ComparisonStatus, PrepareJob } from "../../api/types";
+import { PrepareBanner } from "./PrepareBanner";
+
+const PENDING: ComparisonStatus = {
+  pending: [
+    { source: "documentum/25.4/release-notes/a.pdf", version: "25.4", reason: "new", estimated_cost: 0.3 },
+    { source: "documentum/26.2/release-notes/b.pdf", version: "26.2", reason: "changed", estimated_cost: 0.25 },
+  ],
+  total_estimated_cost: 0.55,
+  last_job: null,
+};
+const NOTHING: ComparisonStatus = { pending: [], total_estimated_cost: 0, last_job: null };
+
+function job(overrides: Partial<PrepareJob>): PrepareJob {
+  return {
+    job_id: "job-1", status: "running", done: 0, total: 2, results: [], error: null,
+    started_at: "2026-11-23T10:00:00Z", finished_at: null, ...overrides,
+  };
+}
+
+type Handler = (init: RequestInit | undefined, call: number) => Response;
+
+function server(routes: Record<string, Handler | Handler[]>) {
+  const calls: Array<{ key: string; init?: RequestInit }> = [];
+  const counts: Record<string, number> = {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const key = `${init?.method ?? "GET"} ${url}`;
+      calls.push({ key, init });
+      const route = routes[key];
+      if (!route) throw new Error(`unexpected request: ${key}`);
+      const call = (counts[key] = (counts[key] ?? 0) + 1);
+      const handlers = Array.isArray(route) ? route : [route];
+      return handlers[Math.min(call, handlers.length) - 1](init, call);
+    }),
+  );
+  return { calls, count: (key: string) => calls.filter((c) => c.key === key).length };
+}
+
+const json = (body: unknown, status = 200): Handler => () => Response.json(body, { status });
+
+beforeEach(() => sessionStorage.clear());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
+
+describe("PrepareBanner", () => {
+  it("no banner when nothing is pending", async () => {
+    const api = server({ "GET /comparison/status": json(NOTHING) });
+    const { container } = render(<PrepareBanner active />);
+    await waitFor(() => expect(api.count("GET /comparison/status")).toBe(1));
+    expect(screen.queryByRole("button", { name: "Prepare" })).toBeNull();
+    expect(container.textContent).toBe("");
+  });
+
+  it("shows pending versions and cost", async () => {
+    server({ "GET /comparison/status": json(PENDING) });
+    render(<PrepareBanner active />);
+    expect(await screen.findByText(/2 release notes not prepared for comparison \(25\.4, 26\.2\)/)).toBeTruthy();
+    expect(screen.getByText(/about \$0\.55/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Prepare" })).toBeTruthy();
+  });
+
+  it("asks for the admin key once and reuses it", async () => {
+    const api = server({
+      "GET /comparison/status": json(PENDING),
+      "POST /comparison/prepare": json({ job_id: "job-1" }, 202),
+      "GET /comparison/prepare/job-1": json(job({ status: "succeeded", done: 2, results: [] })),
+    });
+    const user = userEvent.setup();
+    render(<PrepareBanner active pollIntervalMs={10} />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await user.type(screen.getByLabelText("Admin key"), "secret");
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
+    await screen.findByText(/Prepared/);
+    expect(api.calls.find((c) => c.key === "POST /comparison/prepare")?.init?.headers).toMatchObject({
+      "X-Admin-Key": "secret",
+    });
+    // A second run: no key form, the stored key is sent straight away.
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await waitFor(() => expect(api.count("POST /comparison/prepare")).toBe(2));
+    expect(screen.queryByLabelText("Admin key")).toBeNull();
+  });
+
+  it("polls the job and shows results", async () => {
+    server({
+      "GET /comparison/status": [json(PENDING), json(NOTHING)],
+      "POST /comparison/prepare": json({ job_id: "job-1" }, 202),
+      "GET /comparison/prepare/job-1": [
+        json(job({ done: 1 })),
+        json(job({
+          status: "succeeded", done: 2,
+          results: [
+            { source: "documentum/25.4/release-notes/a.pdf", changes: 12, platforms: 2, dropped: 0, error: null },
+            { source: "documentum/26.2/release-notes/b.pdf", changes: 0, platforms: 0, dropped: 0, error: "Claude's answer was cut off" },
+          ],
+        })),
+      ],
+    });
+    sessionStorage.setItem("rag.adminKey", "secret");
+    const user = userEvent.setup();
+    render(<PrepareBanner active pollIntervalMs={10} />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await screen.findByText(/Preparing 1 of 2/);
+    await screen.findByText(/Prepared 1 of 2 release notes: 12 changes/);
+    expect(screen.getByText(/b\.pdf: Claude's answer was cut off/)).toBeTruthy();
+  });
+
+  it("shows the 409 message", async () => {
+    server({
+      "GET /comparison/status": json(PENDING),
+      "POST /comparison/prepare": json({ detail: "An ingestion job is running; wait for it to finish.", job_id: "x" }, 409),
+    });
+    sessionStorage.setItem("rag.adminKey", "secret");
+    const user = userEvent.setup();
+    render(<PrepareBanner active />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    expect(await screen.findByText(/An ingestion job is running; wait for it to finish\./)).toBeTruthy();
+  });
+
+  it("clears a wrong key and asks again on 401", async () => {
+    server({
+      "GET /comparison/status": json(PENDING),
+      "POST /comparison/prepare": json({ detail: "Invalid admin key." }, 401),
+    });
+    sessionStorage.setItem("rag.adminKey", "bad");
+    const user = userEvent.setup();
+    render(<PrepareBanner active />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    expect(await screen.findByText(/Wrong admin key/)).toBeTruthy();
+    expect(screen.getByLabelText("Admin key")).toBeTruthy();
+    expect(sessionStorage.getItem("rag.adminKey")).toBeNull();
+  });
+});

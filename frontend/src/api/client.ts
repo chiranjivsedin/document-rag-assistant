@@ -3,11 +3,13 @@
 import type {
   ChatRequest,
   ChatResponse,
+  ComparisonStatus,
   DocumentRecord,
   HealthResponse,
   IngestJob,
   NewTagCategory,
   NewTagValue,
+  PrepareJob,
   TagCategory,
   TagValue,
   TagValueChange,
@@ -203,6 +205,28 @@ export async function updateTagValue(adminKey: string, id: number, change: TagVa
 /** DELETE /tags/values/{id} (admin): delete a value nothing uses (409 if it is in use: retire it instead). */
 export async function deleteTagValue(adminKey: string, id: number): Promise<void> {
   await adminSend(adminKey, `/tags/values/${id}`, "DELETE");
+}
+
+/** GET /comparison/status: release notes not yet prepared for version comparison, with a cost estimate. */
+export async function getComparisonStatus(signal?: AbortSignal): Promise<ComparisonStatus> {
+  const response = await send("/comparison/status", { signal });
+  const body = await readJson(response);
+  if (response.ok && Array.isArray((body as { pending?: unknown } | undefined)?.pending)) return body as ComparisonStatus;
+  if (response.ok) throw new ApiError(response.status, "The comparison status came back in an unexpected form.");
+  throw failure(response, body);
+}
+
+/** POST /comparison/prepare (admin): start extracting the pending release notes (costs money). */
+export async function startPrepare(adminKey: string): Promise<{ job_id: string }> {
+  return (await adminSend(adminKey, "/comparison/prepare", "POST")) as { job_id: string };
+}
+
+/** GET /comparison/prepare/{job_id}. A 404 means the server no longer knows the job (e.g. it was restarted). */
+export async function getPrepareJob(jobId: string, signal?: AbortSignal): Promise<PrepareJob> {
+  const response = await send(`/comparison/prepare/${encodeURIComponent(jobId)}`, { signal });
+  const body = await readJson(response);
+  if (response.ok) return body as PrepareJob;
+  throw failure(response, body);
 }
 
 /** Where the original file is served: shown in the browser, or saved with `download`. A plain link, no fetch. */
