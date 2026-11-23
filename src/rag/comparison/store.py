@@ -4,7 +4,7 @@ from dataclasses import astuple, fields
 
 from psycopg import sql
 
-from rag.comparison.model import ChangeRow, PlatformRow
+from rag.comparison.model import ChangeRow, PlatformRow, covered_versions
 from rag.database import connect
 
 _CHANGE_COLUMNS = [f.name for f in fields(ChangeRow)]
@@ -80,11 +80,19 @@ class ChangeStore:
             return [PlatformRow(*row) for row in conn.execute(query, (product, version)).fetchall()]
 
     def prepared_versions(self, product: str) -> set[str]:
+        """The product's versions with extracted rows or a prepared file: a note prepared without finding any change
+        still counts (its versions come from its path, product/version/doc_type/file, as in covered_versions)."""
         query = sql.SQL(
             "SELECT version FROM {} WHERE product = %s UNION SELECT version FROM {} WHERE product = %s"
         ).format(self._changes, self._platforms)
         with connect(self._url) as conn:
-            return {row[0] for row in conn.execute(query, (product, product)).fetchall()}
+            versions = {row[0] for row in conn.execute(query, (product, product)).fetchall()}
+            sources = [row[0] for row in conn.execute(sql.SQL("SELECT source FROM {}").format(self._files))]
+        for source in sources:
+            folders = source.replace("\\", "/").split("/")
+            if len(folders) >= 4 and folders[0] == product:
+                versions.update(covered_versions(folders[1], folders[2]))
+        return versions
 
     def _delete(self, conn, source: str) -> None:
         for table in (self._changes, self._platforms, self._files):

@@ -70,7 +70,18 @@ def test_replace_file_swaps_rows_atomically(store):
 def test_prepared_files_includes_files_without_rows(store):
     store.replace_file("documentum/23.4/release-notes/empty.pdf", "h", "m", [], [])
     assert store.prepared_files() == {"documentum/23.4/release-notes/empty.pdf": ("h", "m")}
-    assert store.prepared_versions("documentum") == set()
+
+
+def test_a_prepared_file_without_rows_still_counts_as_prepared(store):
+    # A note that was prepared but listed no changes is prepared, not "not prepared yet".
+    store.replace_file("documentum/23.4/release-notes/empty.pdf", "h", "m", [], [])
+    store.replace_file("documentum/16.2/cs-release-notes/cs.pdf", "h", "m", [], [])  # covers 16.2 to 16.7
+    store.replace_file("other/1.0/release-notes/c.pdf", "h", "m", [], [])
+    store.replace_file("documentum/24.2/release-notes/b.pdf", "h", "m",
+                       [change(source="documentum/24.2/release-notes/b.pdf", version="24.2")], [])
+    assert store.prepared_versions("documentum") == {"16.2", "16.4", "16.6", "16.7", "23.4", "24.2"}
+    assert store.prepared_versions("other") == {"1.0"}
+    assert store.prepared_versions("nothing") == set()
 
 
 def test_delete_file_removes_everything(store):
