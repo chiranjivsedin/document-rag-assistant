@@ -62,9 +62,11 @@ def log_entry(
     now: datetime | None = None,
     doc_type: str | None = None,
     tags: Mapping[str, Sequence[str]] | None = None,
+    comparison: dict | None = None,
 ) -> dict:
     """One log entry. `outcome`: "answered", "no_answer", "unavailable" or "error"; `passages`: every passage given to
-    the model, numbered as the answer cites them; `error`: a client-safe reason (never an exception's message)."""
+    the model, numbered as the answer cites them; `error`: a client-safe reason (never an exception's message);
+    `comparison`: set for a version comparison (its range, coverage and how many items were given and cited)."""
     cited = cited_numbers(answer or "")
     return {
         "time": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
@@ -80,6 +82,7 @@ def log_entry(
         "elapsed_ms": elapsed_ms,
         "answer": None if answer is None else answer[:MAX_ANSWER_CHARS],
         "error": error,
+        "comparison": comparison,
         "passages": [_passage(number, doc, number in cited) for number, doc in enumerate(passages, 1)],
     }
 

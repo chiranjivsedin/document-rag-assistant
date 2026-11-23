@@ -1,6 +1,6 @@
 import pytest
 
-from rag.comparison.question import ComparisonQuery, parse_comparison
+from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
 
 VERSIONS = ["16.0", "16.2", "16.4", "20.2", "23.1", "24.4", "25.1", "26.4"]
 
@@ -127,3 +127,19 @@ def test_result_is_a_frozen_dataclass():
     assert isinstance(query, ComparisonQuery)
     with pytest.raises(Exception):
         query.low = "x"
+
+
+@pytest.mark.parametrize("question", [
+    "difference between 16.2 and 24.4", "24.4 vs 16.2", "what's new since 23.1", "what changed 16.2 to 24.4",
+    "16.3 vs 24.4",  # the shape, before the versions are checked against the master list
+])
+def test_looks_like_comparison_without_the_version_list(question):
+    assert looks_like_comparison(question)
+
+
+@pytest.mark.parametrize("question", [
+    "What is deprecated?", "What is the release date of 2.0?", "what is new in 24.4",
+    "move 16.2 data to the 24.4 server", "What happens after 24.4 is installed?", "",
+])
+def test_ordinary_questions_do_not_look_like_comparisons(question):
+    assert not looks_like_comparison(question)

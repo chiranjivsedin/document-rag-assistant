@@ -31,7 +31,7 @@ def test_an_entry_holds_the_question_the_outcome_and_every_passage():
         "question": "What is deprecated?", "product": "acme", "version": "1.0", "doc_type": None, "tags": None,
         "k": 3, "model": "gemma3:4b",
         "outcome": "answered", "status": 200, "elapsed_ms": 1234,
-        "answer": "Classic Desktop is deprecated [1][3].", "error": None,
+        "answer": "Classic Desktop is deprecated [1][3].", "error": None, "comparison": None,
         "passages": [
             {"n": 1, "source": "acme/1.0/release-notes/notes.pdf", "page": 3, "doc_type": "release-notes",
              "distance": 0.2135, "found_by": "both", "cited": True},
@@ -80,3 +80,11 @@ def test_question_log_records_doc_type_and_tags():
     assert logged["doc_type"] == "release-notes"
     assert logged["tags"] == {"module": ["workflow", "search"]}
     assert entry()["doc_type"] is None and entry()["tags"] is None
+
+
+def test_question_log_records_comparison():
+    comparison = {"from": "16.2", "to": "24.4", "versions_covered": ["20.2", "24.4"], "versions_missing": ["23.1"],
+                  "pending": [], "items_given": 12, "items_cited": 3}
+    e = entry(comparison=comparison)
+    assert e["comparison"] == comparison
+    assert entry()["comparison"] is None  # an ordinary question

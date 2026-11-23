@@ -27,30 +27,49 @@ from rag.api.schemas import (
     ChatRequest,
     ChatResponse,
     ChatSource,
+    ComparisonInfo,
     ErrorResponse,
     HealthResponse,
     IngestConflictResponse,
     IngestJobResponse,
     IngestReportBody,
 )
+from rag.comparison.answer import Coverage
+from rag.comparison.model import extraction_fingerprint
+from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
+from rag.comparison.store import ChangeStore
 from rag.config import Settings, get_settings
 from rag.dms.library import DocumentLibrary, build_library
 from rag.dms.tags import TagNotFound, TagRepository
+from rag.generation.llm import Answer
 from rag.generation.prompts import NO_ANSWER
 from rag.health import check_services
 from rag.ingestion.pipeline import IngestReport
 from rag.question_log import QuestionLog, log_entry
-from rag.service import Services, ask, build_services, run_ingest, tag_sources
+from rag.service import (
+    Services,
+    ask,
+    build_change_store,
+    build_services,
+    compare,
+    known_versions,
+    release_note_versions,
+    run_ingest,
+    tag_sources,
+)
 
 logger = logging.getLogger(__name__)
 
 INGEST_FAILED = "Ingestion failed unexpectedly; see the server log."
+# A version comparison without a product filter compares this product's release notes.
+DEFAULT_COMPARISON_PRODUCT = "content-management"
 
 
 def create_app(settings: Settings | None = None, services: Services | None = None,
-               library: DocumentLibrary | None = None, tags: TagRepository | None = None) -> FastAPI:
-    """Build the app. `services`, `library` and `tags` can be passed in prebuilt (tests); otherwise they are built on
-    first use."""
+               library: DocumentLibrary | None = None, tags: TagRepository | None = None,
+               change_store: ChangeStore | None = None) -> FastAPI:
+    """Build the app. `services`, `library`, `tags` and `change_store` can be passed in prebuilt (tests); otherwise
+    they are built on first use."""
     settings = settings or get_settings()
     app = FastAPI(title="RAG prototype API", version="0.1.0")
     app.state.settings = settings
@@ -65,7 +84,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     # Built on the first request that needs them, not at startup, so the API (and /health) still
     # starts while Docker or Ollama is down. A failed build isn't cached; the next request retries.
-    built = {"services": services, "library": library, "tags": tags}
+    built = {"services": services, "library": library, "tags": tags, "change_store": change_store}
     build_lock = threading.Lock()
 
     def get_services() -> Services:
@@ -85,6 +104,12 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             if built["tags"] is None:
                 built["tags"] = build_tags(settings)
             return built["tags"]
+
+    def get_change_store() -> ChangeStore:
+        with build_lock:
+            if built["change_store"] is None:
+                built["change_store"] = build_change_store(settings)
+            return built["change_store"]
 
     jobs = IngestJobs()
     question_log = QuestionLog(Path(settings.question_log)) if settings.question_log else None
@@ -115,8 +140,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     )
     def chat(request: ChatRequest) -> ChatResponse:
         """Answer a question from the indexed documents, optionally limited to a product, version, document type
-        and extra tags."""
+        and extra tags. A question comparing two versions ("what changed between 16.2 and 24.4?") is answered from
+        the release notes' extracted changes instead, honouring only the product filter."""
         started = time.monotonic()
+        comparison: dict | None = None  # for the log: the range, then also what the comparison covered
 
         def elapsed_ms() -> int:
             return round((time.monotonic() - started) * 1000)
@@ -128,7 +155,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                     question=request.question, product=request.product, version=request.version,
                     doc_type=request.doc_type, tags=request.tags, k=request.k,
                     model=settings.llm_model, outcome=outcome, status=status, elapsed_ms=elapsed,
-                    answer=answer, passages=passages or [], error=error,
+                    answer=answer, passages=passages or [], error=error, comparison=comparison,
                 ))
 
         problems = check_services(settings, need_chat_model=True)
@@ -137,11 +164,24 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             raise HTTPException(status_code=503, detail=" ".join(problems))
 
         started = time.monotonic()  # elapsed_ms covers answering, as before, not the service checks
+        info: ComparisonInfo | None = None
         try:
-            chosen = any(code for codes in (request.tags or {}).values() for code in codes)
-            sources = tag_sources(get_tags(), request.tags) if chosen else None
-            result = ask(get_services(), request.question, k=request.k, version=request.version,
-                         product=request.product, doc_type=request.doc_type, sources=sources)
+            # Only a question shaped like a comparison needs the master Version list.
+            versions = known_versions(get_tags()) if looks_like_comparison(request.question) else []
+            query = parse_comparison(request.question, versions)
+            if query is not None:
+                comparison = {"from": query.low, "to": query.high}
+                result, coverage = compare_versions(query, request.product or DEFAULT_COMPARISON_PRODUCT, versions)
+                info = ComparisonInfo(
+                    from_version=query.low, to=query.high, versions_covered=coverage.prepared,
+                    versions_missing=[v for v in coverage.versions if v not in coverage.prepared])
+                comparison = {**info.model_dump(by_alias=True), "pending": coverage.pending,
+                              "items_given": len(result.retrieved), "items_cited": len(result.sources)}
+            else:
+                chosen = any(code for codes in (request.tags or {}).values() for code in codes)
+                sources = tag_sources(get_tags(), request.tags) if chosen else None
+                result = ask(get_services(), request.question, k=request.k, version=request.version,
+                             product=request.product, doc_type=request.doc_type, sources=sources)
         except TagNotFound as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
         except Exception as error:
@@ -156,14 +196,26 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
         elapsed = elapsed_ms()
         no_answer = NO_ANSWER in result.text
-        record("no_answer" if no_answer else "answered", 200, elapsed, answer=result.text, passages=result.retrieved)
+        # A comparison logs its cited items, numbered as the answer cites them: all of them could be hundreds, and
+        # their numbers before renumbering would not match the answer. Their count is in `comparison`.
+        passages = result.sources if info is not None else result.retrieved
+        record("no_answer" if no_answer else "answered", 200, elapsed, answer=result.text, passages=passages)
         return ChatResponse(
             answer=result.text,
             no_answer=no_answer,
             sources=[_source(number, doc) for number, doc in enumerate(result.sources, 1)],
             model=settings.llm_model,
             elapsed_ms=elapsed,
+            comparison=info,
         )
+
+    def compare_versions(query: ComparisonQuery, product: str, versions: list[str]) -> tuple[Answer, Coverage]:
+        """A comparison from the extracted changes. Which releases have a release note, and which notes changed
+        since they were prepared, comes from the document library's records (no file is read)."""
+        store = get_change_store()
+        present, pending = release_note_versions(
+            get_library().list(), store.prepared_files(), extraction_fingerprint(settings.extraction_model), product)
+        return compare(get_services(), store, query, product, versions, present, pending)
 
     @app.post(
         "/documents/ingest",
@@ -301,7 +353,7 @@ def _source(number: int, doc: Document) -> ChatSource:
         version=meta.get("version"),
         doc_type=meta.get("doc_type"),
         page=meta.get("page"),
-        distance=meta["distance"],
+        distance=meta.get("distance"),  # none for the items of a version comparison
         excerpt=doc.page_content,  # the whole passage the model read (section line + up to CHUNK_SIZE characters)
     )
 

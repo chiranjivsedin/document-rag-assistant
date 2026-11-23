@@ -73,6 +73,12 @@ def _find_pair(question: str):
     return None
 
 
+def looks_like_comparison(question: str) -> bool:
+    """Whether the question has a comparison's shape, before its versions are checked: a cheap test, so ordinary
+    questions never need the master Version list. False means parse_comparison() would return None."""
+    return bool(_find_pair(question) or (_SINCE.search(question) and _CUE.search(question)))
+
+
 def parse_comparison(question: str, versions: list[str]) -> ComparisonQuery | None:
     if not versions:
         return None

@@ -45,8 +45,23 @@ class ChatSource(BaseModel):
     version: str | None
     doc_type: str | None
     page: int | None
-    distance: float = Field(description="Cosine distance to the question: 0 = same meaning, larger = less related")
-    excerpt: str = Field(description="The whole passage given to the model, so the answer can be checked against it")
+    distance: float | None = Field(
+        description="Cosine distance to the question: 0 = same meaning, larger = less related. Null for a version "
+                    "comparison, whose sources are release-note changes, not search results")
+    excerpt: str = Field(description="The whole passage given to the model, so the answer can be checked against it; "
+                                     "for a version comparison, the change's quote from its release note")
+
+
+class ComparisonInfo(BaseModel):
+    """What a version comparison covered: every release after `from` up to and including `to`."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    from_version: str = Field(alias="from")
+    to: str
+    versions_covered: list[str] = Field(description="Releases in the range whose release notes are prepared")
+    versions_missing: list[str] = Field(
+        description="Releases in the range left out: no release note in the library, or not prepared yet")
 
 
 class ChatResponse(BaseModel):
@@ -55,6 +70,9 @@ class ChatResponse(BaseModel):
     sources: list[ChatSource]  # empty when no_answer is true
     model: str
     elapsed_ms: int
+    comparison: ComparisonInfo | None = Field(
+        default=None, description="Set when the question compared two versions (answered from the release notes' "
+                                  "extracted changes; the version and document type filters don't apply)")
 
 
 class IngestReportBody(BaseModel):

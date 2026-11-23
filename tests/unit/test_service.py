@@ -374,3 +374,21 @@ def test_compare_with_nothing_prepared_reads_no_changes():
                                        present_notes={"20.2"}, pending_versions=set())
     assert result.text == NOTHING_PREPARED and coverage.not_prepared == ["20.2"]
     assert [a[0] for a in store.asked] == ["prepared"]
+
+
+def test_release_note_versions_from_the_library_records():
+    from types import SimpleNamespace as Doc
+
+    def doc(version, doc_type="release-notes", product="content-management", file_hash="h"):
+        return Doc(source=f"{product}/{version}/{doc_type}/n.pdf", product=product, version=version,
+                   doc_type=doc_type, file_hash=file_hash)
+
+    documents = [doc("23.4"), doc("24.4", file_hash="new"), doc("16.2", "cs-release-notes"), doc("25.1"),
+                 doc("24.1", "admin-guide"), doc("26.1", product="other")]
+    prepared = {"content-management/23.4/release-notes/n.pdf": ("h", "now"),
+                "content-management/24.4/release-notes/n.pdf": ("old", "now"),  # file changed
+                "content-management/16.2/cs-release-notes/n.pdf": ("h", "before"),  # older settings
+                "content-management/22.1/release-notes/n.pdf": ("h", "before")}  # no longer in the library
+    present, pending = service.release_note_versions(documents, prepared, "now", "content-management")
+    assert present == {"23.4", "24.4", "16.2", "16.4", "16.6", "16.7", "25.1"}
+    assert pending == {"24.4", "16.2", "16.4", "16.6", "16.7"}

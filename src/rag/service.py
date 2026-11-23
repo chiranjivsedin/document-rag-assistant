@@ -4,7 +4,7 @@ Builds the vector store and chat model once, runs an ingest against what the dat
 holds, and answers a question, so each entry point doesn't repeat this glue.
 """
 
-from collections.abc import Callable, Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -14,9 +14,9 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
 from rag.comparison.answer import Coverage, write_answer
-from rag.comparison.extract import Extractor, FileResult, prepare
+from rag.comparison.extract import DOC_TYPES, Extractor, FileResult, prepare
 from rag.comparison.merge import platform_diff, select_items
-from rag.comparison.model import extraction_fingerprint
+from rag.comparison.model import covered_versions, extraction_fingerprint
 from rag.comparison.question import ComparisonQuery
 from rag.comparison.store import ChangeStore
 from rag.config import Settings
@@ -135,6 +135,34 @@ def known_versions(tags: TagLists) -> list[str]:
         if category.key == "version":
             return sorted((value.code for value in category.values), key=version_sort_key)
     return []
+
+
+class LibraryDocument(Protocol):
+    """What release_note_versions() reads of a document in the library (rag.dms.repository.DocumentRecord)."""
+
+    source: str
+    product: str | None
+    version: str | None
+    doc_type: str | None
+    file_hash: str
+
+
+def release_note_versions(documents: Iterable[LibraryDocument], prepared_files: Mapping[str, tuple[str, str]],
+                          extracted_with: str, product: str) -> tuple[set[str], set[str]]:
+    """(present, pending) for compare(): the product's versions with a release note in the library, and those whose
+    prepared rows are stale because the note's file changed since (its hash in the library differs) or it was
+    prepared with other settings. A Content Server note counts for every version it covers. Reads no files."""
+    present: set[str] = set()
+    pending: set[str] = set()
+    for document in documents:
+        if document.doc_type not in DOC_TYPES or document.product != product or not document.version:
+            continue
+        versions = covered_versions(document.version, document.doc_type)
+        present.update(versions)
+        prepared = prepared_files.get(document.source)
+        if prepared is not None and prepared != (document.file_hash, extracted_with):
+            pending.update(versions)
+    return present, pending
 
 
 def prepare_changes(settings: Settings, store: ChangeStore, extractor: Extractor, versions: list[str],
