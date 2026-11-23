@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { TagCategory } from "../../api/types";
 import { TagsPage } from "./TagsPage";
+import { storeKey } from "./adminKey";
 
 const KEY = "the-admin-key";
 
@@ -57,9 +58,13 @@ function section(label: string) {
   return screen.getByRole("region", { name: label });
 }
 
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  storeKey(null); // the key a test typed may be kept in memory too
+  sessionStorage.clear();
+});
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
 

@@ -244,7 +244,7 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
             Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}
             {response.comparison.versions_covered.length === 1 ? "release" : "releases"})
             {response.comparison.versions_missing.length > 0 &&
-              `, ${response.comparison.versions_missing.length} without release notes`}
+              `, ${response.comparison.versions_missing.length} not covered`}
           </p>
         )}
         {renderBlocks()}

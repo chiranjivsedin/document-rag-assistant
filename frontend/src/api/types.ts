@@ -54,7 +54,7 @@ export interface ComparisonScope {
   from: string;
   to: string;
   versions_covered: string[]; // releases in the range that had release notes
-  versions_missing: string[]; // releases in the range without release notes
+  versions_missing: string[]; // releases in the range not covered: no release note, or not prepared yet
 }
 
 export interface ChatResponse {
@@ -162,7 +162,9 @@ export interface PrepareFileResult {
   changes: number;
   platforms: number;
   dropped: number;
-  error: string | null;
+  error: string | null; // a fixed sentence from the server, never an exception's text
+  input_tokens: number; // Claude usage for this file, retries included
+  output_tokens: number;
 }
 
 export interface PrepareJob {

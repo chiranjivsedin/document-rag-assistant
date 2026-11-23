@@ -3,11 +3,11 @@
 export const KEY_STORAGE = "rag.adminKey";
 export const ADMIN_DISABLED = "Admin is disabled on this server";
 
-let memoryKey: string | null = null; // used only when session storage throws
+let memoryKey: string | null = null; // used when session storage throws, or can be read but not written
 
 export function storedKey(): string | null {
   try {
-    return sessionStorage.getItem(KEY_STORAGE);
+    return sessionStorage.getItem(KEY_STORAGE) ?? memoryKey;
   } catch {
     return memoryKey;
   }

@@ -570,6 +570,6 @@ describe("ChatPage: filters from the master lists", () => {
     });
     render(<ChatPage />, { wrapper });
     await ask("What changed?");
-    await screen.findByText("Compared 24.1 → 24.2 (1 release), 3 without release notes");
+    await screen.findByText("Compared 24.1 → 24.2 (1 release), 3 not covered");
   });
 });

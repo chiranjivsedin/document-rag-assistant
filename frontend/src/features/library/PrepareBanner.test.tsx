@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ComparisonStatus, PrepareJob } from "../../api/types";
 import { PrepareBanner } from "./PrepareBanner";
+import { storeKey } from "../tags/adminKey";
 
 const PENDING: ComparisonStatus = {
   pending: [
@@ -44,9 +45,13 @@ function server(routes: Record<string, Handler | Handler[]>) {
 
 const json = (body: unknown, status = 200): Handler => () => Response.json(body, { status });
 
-beforeEach(() => sessionStorage.clear());
+beforeEach(() => {
+  storeKey(null); // the key a test typed may be kept in memory too
+  sessionStorage.clear();
+});
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   sessionStorage.clear();
 });
 
@@ -97,8 +102,11 @@ describe("PrepareBanner", () => {
         json(job({
           status: "succeeded", done: 2,
           results: [
-            { source: "documentum/25.4/release-notes/a.pdf", changes: 12, platforms: 2, dropped: 3, error: null },
-            { source: "documentum/26.2/release-notes/b.pdf", changes: 0, platforms: 0, dropped: 0, error: "Claude's answer was cut off" },
+            { source: "documentum/25.4/release-notes/a.pdf", changes: 12, platforms: 2, dropped: 3, error: null,
+              input_tokens: 41000, output_tokens: 9500 },
+            { source: "documentum/26.2/release-notes/b.pdf", changes: 0, platforms: 0, dropped: 0,
+              error: "Claude's answer was cut off, even for a single page; see the server log.",
+              input_tokens: 1500, output_tokens: 128000 },
           ],
         })),
       ],
@@ -109,7 +117,20 @@ describe("PrepareBanner", () => {
     await user.click(await screen.findByRole("button", { name: "Prepare" }));
     await screen.findByText(/Preparing 1 of 2/);
     await screen.findByText(/Prepared 1 of 2 release notes: 12 changes found, 3 rows dropped, 1 failed/);
-    expect(screen.getByText(/b\.pdf: Claude's answer was cut off/)).toBeTruthy();
+    expect(screen.getByText(/Claude usage: 42,500 input \/ 137,500 output tokens\./)).toBeTruthy();
+    expect(screen.getByText(/b\.pdf: Claude's answer was cut off, even for a single page/)).toBeTruthy();
+  });
+
+  it("shows the 409 of a preparation running in another process", async () => {
+    server({
+      "GET /comparison/status": json(PENDING),
+      "POST /comparison/prepare": json({ detail: "A preparation is already running (another process)." }, 409),
+    });
+    sessionStorage.setItem("rag.adminKey", "secret");
+    const user = userEvent.setup();
+    render(<PrepareBanner active />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    expect(await screen.findByText(/A preparation is already running \(another process\)\./)).toBeTruthy();
   });
 
   it("shows the 409 message", async () => {
@@ -183,6 +204,5 @@ describe("PrepareBanner", () => {
     await user.click(await screen.findByRole("button", { name: "Prepare" }));
     await waitFor(() => expect(api.count("POST /comparison/prepare")).toBe(2));
     expect(screen.queryByLabelText("Admin key")).toBeNull();
-    vi.restoreAllMocks();
   });
 });

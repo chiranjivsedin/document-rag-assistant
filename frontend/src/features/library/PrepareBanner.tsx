@@ -58,13 +58,16 @@ function DoneView({ job }: { job: PrepareJob }) {
   const failed = job.results.filter((r) => r.error);
   const changes = job.results.reduce((sum, r) => sum + r.changes, 0);
   const dropped = job.results.reduce((sum, r) => sum + r.dropped, 0);
+  const inputTokens = job.results.reduce((sum, r) => sum + r.input_tokens, 0);
+  const outputTokens = job.results.reduce((sum, r) => sum + r.output_tokens, 0);
   return (
     <div>
       <p className="banner banner-ok" role="status">
         <CheckIcon />
         <span className="banner-body">
           Prepared {job.results.length - failed.length} of {plural(job.results.length, "release note")}:{" "}
-          {plural(changes, "change")} found, {plural(dropped, "row")} dropped, {failed.length} failed.
+          {plural(changes, "change")} found, {plural(dropped, "row")} dropped, {failed.length} failed. Claude usage:{" "}
+          {inputTokens.toLocaleString("en-US")} input / {outputTokens.toLocaleString("en-US")} output tokens.
         </span>
       </p>
       {failed.length > 0 && (
