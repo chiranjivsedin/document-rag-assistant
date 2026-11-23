@@ -30,11 +30,13 @@ class ChangeStore:
                 id BIGSERIAL PRIMARY KEY, source TEXT NOT NULL, product TEXT NOT NULL, version TEXT NOT NULL,
                 kind TEXT NOT NULL, component TEXT NOT NULL, area TEXT NOT NULL, subject TEXT NOT NULL,
                 summary TEXT NOT NULL, page INTEGER NOT NULL, quote TEXT NOT NULL,
-                deprecated_in TEXT, removed_in TEXT)""").format(self._changes),
+                deprecated_in TEXT, removed_in TEXT,
+                file_hash TEXT NOT NULL, extracted_with TEXT NOT NULL)""").format(self._changes),
             sql.SQL("""CREATE TABLE IF NOT EXISTS {} (
                 id BIGSERIAL PRIMARY KEY, source TEXT NOT NULL, product TEXT NOT NULL, version TEXT NOT NULL,
                 category TEXT NOT NULL, product_name TEXT NOT NULL, product_version TEXT NOT NULL,
-                edition TEXT NOT NULL, page INTEGER NOT NULL)""").format(self._platforms),
+                edition TEXT NOT NULL, page INTEGER NOT NULL,
+                file_hash TEXT NOT NULL, extracted_with TEXT NOT NULL)""").format(self._platforms),
             sql.SQL("""CREATE TABLE IF NOT EXISTS {} (
                 source TEXT PRIMARY KEY, file_hash TEXT NOT NULL, extracted_with TEXT NOT NULL,
                 prepared_at TIMESTAMPTZ NOT NULL DEFAULT now())""").format(self._files),
@@ -58,8 +60,8 @@ class ChangeStore:
             conn.execute(
                 sql.SQL("INSERT INTO {} (source, file_hash, extracted_with) VALUES (%s, %s, %s)").format(self._files),
                 (source, file_hash, extracted_with))
-            self._insert(conn, self._changes, _CHANGE_COLUMNS, changes)
-            self._insert(conn, self._platforms, _PLATFORM_COLUMNS, platforms)
+            self._insert(conn, self._changes, _CHANGE_COLUMNS, changes, (file_hash, extracted_with))
+            self._insert(conn, self._platforms, _PLATFORM_COLUMNS, platforms, (file_hash, extracted_with))
 
     def delete_file(self, source: str) -> None:
         with connect(self._url) as conn:
@@ -89,10 +91,11 @@ class ChangeStore:
             conn.execute(sql.SQL("DELETE FROM {} WHERE source = %s").format(table), (source,))
 
     @staticmethod
-    def _insert(conn, table, columns: list[str], rows: list) -> None:
+    def _insert(conn, table, columns: list[str], rows: list, extra: tuple) -> None:
         if not rows:
             return
+        columns = [*columns, "file_hash", "extracted_with"]
         query = sql.SQL("INSERT INTO {} ({}) VALUES ({})").format(
             table, sql.SQL(", ").join(map(sql.Identifier, columns)), sql.SQL(", ").join([sql.Placeholder()] * len(columns)))
         with conn.cursor() as cur:
-            cur.executemany(query, [astuple(row) for row in rows])
+            cur.executemany(query, [(*astuple(row), *extra) for row in rows])

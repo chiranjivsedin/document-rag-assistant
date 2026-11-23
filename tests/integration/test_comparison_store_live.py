@@ -104,3 +104,21 @@ def test_create_tables_is_idempotent(store):
     store.replace_file(src, "h", "m", [change()], [])
     store.create_tables()
     assert store.changes("documentum") == [change()]
+
+
+def test_failed_replace_keeps_previous_rows_and_other_sources(store):
+    src = "documentum/23.4/release-notes/a.pdf"
+    other = "documentum/24.2/release-notes/b.pdf"
+    old_change, old_platform = change(source=src), platform(source=src)
+    other_change = change(source=other, version="24.2")
+    store.replace_file(src, "h1", "m1", [old_change], [old_platform])
+    store.replace_file(other, "ho", "mo", [other_change], [])
+    bad = change(source=src, subject="Bad", page=None)
+    with pytest.raises(psycopg.Error):
+        store.replace_file(src, "h2", "m2", [change(source=src, subject="Fine"), bad], [])
+    assert sorted(store.changes("documentum"), key=lambda r: r.version) == [old_change, other_change]
+    assert store.platforms("documentum", "23.4") == [old_platform]
+    assert store.prepared_files() == {src: ("h1", "m1"), other: ("ho", "mo")}
+    store.replace_file(src, "h3", "m3", [], [])
+    assert store.changes("documentum") == [other_change]
+    assert store.prepared_files()[other] == ("ho", "mo")
