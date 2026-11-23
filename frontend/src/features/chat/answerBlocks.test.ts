@@ -49,6 +49,34 @@ describe("answerBlocks", () => {
     ]);
   });
 
+  it("turns # to #### lines into headings", () => {
+    expect(answerBlocks("# Summary\n### Removed\n#### Search\n##### Too deep")).toEqual([
+      { kind: "heading", text: "Summary" },
+      { kind: "heading", text: "Removed" },
+      { kind: "heading", text: "Search" },
+      { kind: "paragraph", text: "##### Too deep" },
+    ]);
+  });
+
+  it("turns * and numbered lines into items", () => {
+    expect(answerBlocks("* Feature A [1]\n1. Feature B [2]\n12. Feature C [3]")).toEqual([
+      { kind: "item", text: "Feature A [1]" },
+      { kind: "item", text: "Feature B [2]" },
+      { kind: "item", text: "Feature C [3]" },
+    ]);
+    expect(answerBlocks("*Not an item*\n1.5 is a version")).toEqual([
+      { kind: "paragraph", text: "*Not an item*\n1.5 is a version" },
+    ]);
+  });
+
+  it("strips bold markers and keeps the citations", () => {
+    expect(answerBlocks("## **Removed**\n- **Tempo Box**: removed in 22.4 [3]\n__Note__ see [1], [2].")).toEqual([
+      { kind: "heading", text: "Removed" },
+      { kind: "item", text: "Tempo Box: removed in 22.4 [3]" },
+      { kind: "paragraph", text: "Note see [1], [2]." },
+    ]);
+  });
+
   it("keeps a citation-only line as a paragraph", () => {
     expect(answerBlocks("[1]")).toEqual([{ kind: "paragraph", text: "[1]" }]);
   });

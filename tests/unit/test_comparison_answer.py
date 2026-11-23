@@ -177,3 +177,12 @@ def test_follow_up_hint_names_the_first_area_with_new_items():
     model = RecordingModel(responses=["Fine [1]."], prompts=[])
     write_answer(QUERY, [ITEMS[3]], PLATFORMS, COVERAGE, model)
     assert "Ask e.g. 'Search changes between 16.2 and 24.4'" in model.prompts[0]
+
+
+def test_prompt_names_the_only_markdown_the_answer_view_shows():
+    model = RecordingModel(responses=["Fine [1]."], prompts=[])
+    write_answer(QUERY, ITEMS, PLATFORMS, COVERAGE, model)
+    prompt = model.prompts[0]
+    assert "Use only `## ` headings and `- ` bullet lines" in prompt
+    assert "no bold, italics, tables, numbered or nested lists, and no other heading levels" in prompt
+    assert "Write Markdown sections" not in prompt
