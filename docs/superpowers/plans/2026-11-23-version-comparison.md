@@ -414,7 +414,7 @@ git commit -m "feat(comparison): change rows, update-to-version table and range 
   - if set, call `compare(...)` with `product = request.product or "content-management"`, and record the log with `comparison`;
   - otherwise the existing path, unchanged.
 
-  `present_notes` comes from the library's document list (doc types `release-notes`/`cs-release-notes`).
+  `present_notes` comes from the library's document list (doc types `release-notes`/`cs-release-notes`). `pending_versions` comes from `pending_files(...)` entries with reason `"changed"` or `"settings"`, mapped through `covered_versions`. Also add `test_chat_comparison_mentions_pending_reextraction` to Step 1.
 - [ ] **Step 4: Run to make sure they pass, plus the whole unit suite.**
 - [ ] **Step 5: Commit**: `feat(api): answer version comparisons in /chat`
 
