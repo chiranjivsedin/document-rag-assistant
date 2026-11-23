@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { DEFAULT_TOP_K, type ChatRequest, type ChatResponse, type TagCategory } from "../../api/types";
 import { ElapsedTimer } from "../../components/ElapsedTimer";
 import { ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { CheckIcon, CopyIcon, InfoIcon, RetryIcon, SparkIcon } from "../../components/Icons";
 import { findCategory, labelFor } from "../tags/useTags";
-import { citedNumbers, splitCitations } from "./citations";
+import { answerBlocks } from "./answerBlocks";
+import { citedNumbers, splitCitations, type AnswerPart } from "./citations";
 import { previewElementId, revealSource, SourceList } from "./SourceList";
 
 export type Turn = { id: number; request: ChatRequest; startedAt: number } & (
@@ -138,7 +139,10 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
   const [revealRequest, setRevealRequest] = useState(0); // counts selections, so each one scrolls and focuses
   // Citations map to the numbers the API gave the sources (they match the [n] in the prompt), not to list positions.
   const sourceNumbers = useMemo(() => new Set(response.sources.map((source) => source.number)), [response.sources]);
-  const parts = useMemo(() => splitCitations(response.answer, sourceNumbers), [response.answer, sourceNumbers]);
+  const blocks = useMemo(
+    () => answerBlocks(response.answer).map((block) => ({ ...block, parts: splitCitations(block.text, sourceNumbers) })),
+    [response.answer, sourceNumbers],
+  );
   const cited = useMemo(() => citedNumbers(response.answer, sourceNumbers), [response.answer, sourceNumbers]);
   const fileNames = useMemo(
     () => new Map(response.sources.map((source) => [source.number, source.source?.split("/").pop() ?? ""])),
@@ -175,6 +179,48 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
     setRevealRequest((n) => n + 1); // reveal even when the same source is chosen again
   };
 
+  const renderParts = (parts: AnswerPart[]) =>
+    parts.map((part, index) =>
+      "cite" in part ? (
+        <button
+          key={index}
+          type="button"
+          className={part.cite === selected ? "cite cite-active" : "cite"}
+          onClick={() => select(part.cite)}
+          aria-label={`Show source ${part.cite}`}
+          aria-controls={previewElementId(turnId)}
+          title={fileNames.get(part.cite)}
+        >
+          <span className="cite-bracket">[</span>
+          {part.cite}
+          <span className="cite-bracket">]</span>
+        </button>
+      ) : (
+        <span key={index}>{part.text}</span>
+      ),
+    );
+
+  // Headings, list items (consecutive ones share one <ul>) and paragraphs, each through the citation buttons.
+  const renderBlocks = () => {
+    const out: ReactNode[] = [];
+    let items: ReactNode[] = [];
+    const flushItems = () => {
+      if (items.length) out.push(<ul key={`ul-${out.length}`} className="answer-list">{items}</ul>);
+      items = [];
+    };
+    blocks.forEach((block, index) => {
+      if (block.kind === "item") {
+        items.push(<li key={index}>{renderParts(block.parts)}</li>);
+        return;
+      }
+      flushItems();
+      if (block.kind === "heading") out.push(<h4 key={index} className="answer-heading">{renderParts(block.parts)}</h4>);
+      else out.push(<p key={index} className="answer-text">{renderParts(block.parts)}</p>);
+    });
+    flushItems();
+    return out;
+  };
+
   return (
     <>
       {response.sources.length > 0 && (
@@ -193,27 +239,15 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
             Answer
           </h3>
         </div>
-        <p className="answer-text">
-          {parts.map((part, index) =>
-            "cite" in part ? (
-              <button
-                key={index}
-                type="button"
-                className={part.cite === selected ? "cite cite-active" : "cite"}
-                onClick={() => select(part.cite)}
-                aria-label={`Show source ${part.cite}`}
-                aria-controls={previewElementId(turnId)}
-                title={fileNames.get(part.cite)}
-              >
-                <span className="cite-bracket">[</span>
-                {part.cite}
-                <span className="cite-bracket">]</span>
-              </button>
-            ) : (
-              <span key={index}>{part.text}</span>
-            ),
-          )}
-        </p>
+        {response.comparison && (
+          <p className="hint answer-scope">
+            Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}
+            releases)
+            {response.comparison.versions_missing.length > 0 &&
+              `, ${response.comparison.versions_missing.length} without release notes`}
+          </p>
+        )}
+        {renderBlocks()}
         <footer className="answer-foot">
           <span className="answer-meta">{meta}</span>
           <CopyButton text={response.answer} />

@@ -502,4 +502,55 @@ describe("ChatPage: filters from the master lists", () => {
     await screen.findByText(/See also/);
     expect(requests).toEqual([{ question: "Q?", k: 3 }]);
   });
+
+  it("renders a plain one-paragraph answer unchanged", async () => {
+    answer(ANSWERED);
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("Q?");
+    await screen.findByText(/See also/);
+    const text = container.querySelector("p.answer-text");
+    expect(text?.textContent).toBe("Classic Desktop is deprecated [1]. Use Acme Web instead [1][2]. See also [7].");
+    expect(within(text as HTMLElement).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Show source 1",
+      "Show source 1",
+      "Show source 2",
+    ]);
+    expect(container.querySelectorAll("h4, .answer ul")).toHaveLength(0);
+    expect(screen.queryByText(/^Compared /)).toBeNull();
+  });
+
+  const COMPARISON: ChatResponse = {
+    ...ANSWERED,
+    answer:
+      "## Removed\n- Classic Desktop was removed [1]\n## New and changed: Search\n- Faster search [2]\nOverall note.",
+    sources: ANSWERED.sources.map((source) => ({ ...source, distance: null })),
+    comparison: {
+      from: "16.2",
+      to: "24.4",
+      versions_covered: Array.from({ length: 22 }, (_, i) => `v${i}`),
+      versions_missing: [],
+    },
+  };
+
+  it('shows "Compared 16.2 → 24.4 (22 releases)" in the scope line', async () => {
+    answer(COMPARISON);
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText("Compared 16.2 → 24.4 (22 releases)");
+    expect(screen.getByRole("heading", { level: 4, name: "Removed" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 4, name: "New and changed: Search" })).toBeTruthy();
+    const items = container.querySelectorAll(".answer ul li");
+    expect(items).toHaveLength(2);
+    expect(within(items[0] as HTMLElement).getByRole("button", { name: "Show source 1" })).toBeTruthy();
+    expect(screen.getByText("Overall note.")).toBeTruthy();
+  });
+
+  it("hides distance when it is null", async () => {
+    answer(COMPARISON);
+    render(<ChatPage />, { wrapper });
+    const user = await ask("What changed?");
+    await screen.findByText(/Compared 16.2/);
+    await user.click(within(sourceCards()[0]).getByRole("button"));
+    expect(previewTags()).toEqual(["acme-dms", "version 1.0", "deprecated-features", "cited"]);
+  });
 });

@@ -1485,6 +1485,23 @@ textarea {
   line-height: 1.75;
 }
 
+.answer-scope {
+  margin-bottom: 10px;
+}
+
+.answer-heading {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.answer-list {
+  max-width: 72ch;
+  margin: 0 0 8px;
+  padding-left: 20px;
+  line-height: 1.7;
+}
+
 .cite {
   display: inline-grid;
   place-items: center;

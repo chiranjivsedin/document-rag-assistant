@@ -45,8 +45,16 @@ export interface ChatSource {
   version: string | null;
   doc_type: string | null;
   page: number | null;
-  distance: number; // cosine distance: 0 = same meaning, larger = less related
+  distance: number | null; // cosine distance: 0 = same meaning, larger = less related; null for a comparison's sources
   excerpt: string; // the whole passage the model was given
+}
+
+/** The releases a version comparison covered (set only for comparison answers). */
+export interface ComparisonScope {
+  from: string;
+  to: string;
+  versions_covered: string[]; // releases in the range that had release notes
+  versions_missing: string[]; // releases in the range without release notes
 }
 
 export interface ChatResponse {
@@ -55,6 +63,7 @@ export interface ChatResponse {
   sources: ChatSource[];
   model: string;
   elapsed_ms: number;
+  comparison?: ComparisonScope | null; // set when the question was answered as a version comparison
 }
 
 // The document library (src/rag/api/documents.py, src/rag/dms/).
