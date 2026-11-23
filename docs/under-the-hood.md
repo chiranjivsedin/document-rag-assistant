@@ -290,10 +290,12 @@ POST /tags/categories, POST /tags/categories/{key}/values, PATCH /tags/values/{i
 "What changed between 16.2 and 24.4?" can't be answered from three retrieved passages: the answer is spread over dozens of release notes. So the notes are read once, and questions are answered from the stored result.
 
 ```
-scripts/extract_changes.py [--yes]   or   POST /comparison/prepare (admin key)      never started by upload or ingestion
+scripts/extract_changes.py [--only SOURCE] [--limit N] [--yes]   or   POST /comparison/prepare (admin key)
+ ├─ ChangeStore.try_preparation_lock()      store.py     advisory lock: one run at a time across processes, else 409 / exit 1
  └─ prepare_changes()                       service.py
-     ├─ pending_files()                     extract.py   release-notes + cs-release-notes files whose hash or fingerprint differs
-     ├─ 12-page batches → Claude (JSON)     claude.py    one page of overlap; quote must be on the page, else the row is dropped
+     ├─ pending_files()                     extract.py   content-management release-notes + cs-release-notes whose hash or fingerprint differs
+     ├─ 12-page batches → Claude (JSON)     claude.py    streamed, up to 64k output tokens; a cut-off batch is split in halves
+     ├─ parse_batch()                       extract.py   quote (folded) must be on the page, category from the enum, else dropped
      └─ ChangeStore.replace_file()          store.py     release_changes, platform_support, prepared_files (one transaction per file)
 
 POST /chat  "differences between 16.2 and 24.4"
@@ -305,7 +307,8 @@ POST /chat  "differences between 16.2 and 24.4"
      └─ write_answer()                      answer.py    Claude summarises the numbered items; Ollama: plain grouped list, no model call
 ```
 
-- **Extraction costs money, so a person starts it.** The script without `--yes` and the Prepare banner both show the files and an estimated cost first. It needs `LLM_PROVIDER=anthropic` and an API key; `EXTRACTION_MODEL` picks the model.
+- **Extraction costs money, so a person starts it.** The script without `--yes` and the Prepare banner both show the files and an estimated cost first; `--only` and `--limit` let you try one file first. With `--yes` the script prints, per file and in total, the rows stored and dropped and the tokens and dollars used (the Prepare job reports the tokens too). It needs `LLM_PROVIDER=anthropic` and an API key; `EXTRACTION_MODEL` picks the model.
+- **Errors are fixed sentences.** A file's error says what happened ("Claude's answer was cut off, even for a single page", "Claude declined...", "The file has no text...", "...see the server log") and never quotes the exception, because `GET /comparison/status` and the job are open endpoints. If Claude or the database is unreachable, or the API key is rejected, the run stops and the remaining files are "Not attempted", so nothing more is paid for.
 - **Stale rows are still used.** If a file changed or the model settings did, the old rows keep answering and the coverage line says "re-extraction pending", so a settings change never turns every comparison into "no coverage".
 - **Rows count toward the version they name.** A later note saying "removed in 24.2" belongs to 24.2, not to the note's own version; a notice repeated across releases becomes one item with every citation.
 - **Sources are the cited items.** They carry their quote and page, and no distance.
