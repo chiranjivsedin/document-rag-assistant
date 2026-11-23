@@ -86,8 +86,7 @@ Put files in `documents\<product>\<version>\<doc_type>\`, for example:
 documents\documentum\16.2\release-notes\notes.pdf
 ```
 
-- The folder names become the product, version and document type, which you can filter by when asking. Folder names that are codes in the tag lists (for example `content-management.4
-elease-notes`) show with their labels; others still work and are marked "not in master list".
+- The folder names become the product, version and document type, which you can filter by when asking. Folder names that are codes in the tag lists (for example `content-management\24.4\release-notes`) show with their labels; others still work and are marked "not in master list".
 - Supported files: PDF (with selectable text), `.md` and `.txt`. Scanned PDFs without a text layer are skipped.
 - `documents/` is git-ignored, so client files never get committed. Three fictional "Acme DMS" sample files (versions 1.0 and 2.0) may already be there for testing.
 

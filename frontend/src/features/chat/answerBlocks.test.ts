@@ -58,22 +58,34 @@ describe("answerBlocks", () => {
     ]);
   });
 
-  it("turns * and numbered lines into items", () => {
-    expect(answerBlocks("* Feature A [1]\n1. Feature B [2]\n12. Feature C [3]")).toEqual([
+  it("turns * lines into items", () => {
+    expect(answerBlocks("* Feature A [1]\n* Feature B [2]")).toEqual([
       { kind: "item", text: "Feature A [1]" },
       { kind: "item", text: "Feature B [2]" },
-      { kind: "item", text: "Feature C [3]" },
     ]);
     expect(answerBlocks("*Not an item*\n1.5 is a version")).toEqual([
       { kind: "paragraph", text: "*Not an item*\n1.5 is a version" },
     ]);
   });
 
-  it("strips bold markers and keeps the citations", () => {
-    expect(answerBlocks("## **Removed**\n- **Tempo Box**: removed in 22.4 [3]\n__Note__ see [1], [2].")).toEqual([
+  it("keeps numbered steps as written, numbers included", () => {
+    // Ordinary answers list steps as "1. …"; turning them into bullets would lose the order readers rely on.
+    expect(answerBlocks("To upgrade:\n1. Stop the service [1]\n2. Run the installer [2]\n12. Restart [3]")).toEqual([
+      { kind: "paragraph", text: "To upgrade:\n1. Stop the service [1]\n2. Run the installer [2]\n12. Restart [3]" },
+    ]);
+  });
+
+  it("strips paired bold markers and keeps the citations", () => {
+    expect(answerBlocks("## **Removed**\n- **Tempo Box**: removed in 22.4 [3]\n**Note** see [1], [2].")).toEqual([
       { kind: "heading", text: "Removed" },
       { kind: "item", text: "Tempo Box: removed in 22.4 [3]" },
       { kind: "paragraph", text: "Note see [1], [2]." },
+    ]);
+  });
+
+  it("leaves underscores and lone asterisks in ordinary text alone", () => {
+    expect(answerBlocks("Edit __init__.py and match **/*.xml [1]")).toEqual([
+      { kind: "paragraph", text: "Edit __init__.py and match **/*.xml [1]" },
     ]);
   });
 
