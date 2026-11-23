@@ -78,7 +78,7 @@ describe("PrepareBanner", () => {
     await user.click(await screen.findByRole("button", { name: "Prepare" }));
     await user.type(screen.getByLabelText("Admin key"), "secret");
     await user.click(screen.getByRole("button", { name: "Prepare" }));
-    await screen.findByText(/Prepared/);
+    await screen.findByText(/Nothing needed preparing/);
     expect(api.calls.find((c) => c.key === "POST /comparison/prepare")?.init?.headers).toMatchObject({
       "X-Admin-Key": "secret",
     });
@@ -97,7 +97,7 @@ describe("PrepareBanner", () => {
         json(job({
           status: "succeeded", done: 2,
           results: [
-            { source: "documentum/25.4/release-notes/a.pdf", changes: 12, platforms: 2, dropped: 0, error: null },
+            { source: "documentum/25.4/release-notes/a.pdf", changes: 12, platforms: 2, dropped: 3, error: null },
             { source: "documentum/26.2/release-notes/b.pdf", changes: 0, platforms: 0, dropped: 0, error: "Claude's answer was cut off" },
           ],
         })),
@@ -108,7 +108,7 @@ describe("PrepareBanner", () => {
     render(<PrepareBanner active pollIntervalMs={10} />);
     await user.click(await screen.findByRole("button", { name: "Prepare" }));
     await screen.findByText(/Preparing 1 of 2/);
-    await screen.findByText(/Prepared 1 of 2 release notes: 12 changes/);
+    await screen.findByText(/Prepared 1 of 2 release notes: 12 changes found, 3 rows dropped, 1 failed/);
     expect(screen.getByText(/b\.pdf: Claude's answer was cut off/)).toBeTruthy();
   });
 
@@ -136,5 +136,53 @@ describe("PrepareBanner", () => {
     expect(await screen.findByText(/Wrong admin key/)).toBeTruthy();
     expect(screen.getByLabelText("Admin key")).toBeTruthy();
     expect(sessionStorage.getItem("rag.adminKey")).toBeNull();
+  });
+
+  it("says so when nothing needed preparing", async () => {
+    server({
+      "GET /comparison/status": json(PENDING),
+      "POST /comparison/prepare": json({ job_id: "job-1" }, 202),
+      "GET /comparison/prepare/job-1": json(job({ status: "succeeded", results: [] })),
+    });
+    sessionStorage.setItem("rag.adminKey", "secret");
+    const user = userEvent.setup();
+    render(<PrepareBanner active pollIntervalMs={10} />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    expect(await screen.findByText("Nothing needed preparing.")).toBeTruthy();
+  });
+
+  it.each([
+    [403, "Admin is disabled for this deployment."],
+    [503, "Claude is not configured."],
+  ])("shows the server's detail on %i", async (status, detail) => {
+    server({ "GET /comparison/status": json(PENDING), "POST /comparison/prepare": json({ detail }, status) });
+    sessionStorage.setItem("rag.adminKey", "secret");
+    const user = userEvent.setup();
+    render(<PrepareBanner active />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    expect(await screen.findByText(detail)).toBeTruthy();
+  });
+
+  it("keeps the key in memory when session storage is blocked", async () => {
+    const api = server({
+      "GET /comparison/status": json(PENDING),
+      "POST /comparison/prepare": json({ detail: "busy" }, 409),
+    });
+    const blocked = () => {
+      throw new Error("blocked");
+    };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
+    const user = userEvent.setup();
+    render(<PrepareBanner active />);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await user.type(screen.getByLabelText("Admin key"), "secret");
+    await user.click(screen.getByRole("button", { name: "Prepare" }));
+    await screen.findByText(/busy/);
+    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await waitFor(() => expect(api.count("POST /comparison/prepare")).toBe(2));
+    expect(screen.queryByLabelText("Admin key")).toBeNull();
+    vi.restoreAllMocks();
   });
 });

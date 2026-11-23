@@ -47,15 +47,24 @@ function DoneView({ job }: { job: PrepareJob }) {
   if (job.status === "failed") {
     return <ErrorMessage error={{ title: "Preparing failed", detail: job.error ?? "See the server log." }} />;
   }
+  if (job.results.length === 0) {
+    return (
+      <p className="banner banner-ok" role="status">
+        <CheckIcon />
+        <span className="banner-body">Nothing needed preparing.</span>
+      </p>
+    );
+  }
   const failed = job.results.filter((r) => r.error);
   const changes = job.results.reduce((sum, r) => sum + r.changes, 0);
+  const dropped = job.results.reduce((sum, r) => sum + r.dropped, 0);
   return (
-    <div aria-live="polite">
+    <div>
       <p className="banner banner-ok" role="status">
         <CheckIcon />
         <span className="banner-body">
           Prepared {job.results.length - failed.length} of {plural(job.results.length, "release note")}:{" "}
-          {plural(changes, "change")} found.
+          {plural(changes, "change")} found, {plural(dropped, "row")} dropped, {failed.length} failed.
         </span>
       </p>
       {failed.length > 0 && (
@@ -145,7 +154,8 @@ export function PrepareBanner({ active = true, pollIntervalMs = 2000 }: { active
         storeKey(null);
         setPhase({ kind: "key", wrong: true });
       } else if (error instanceof ApiError && error.status === 403) {
-        setPhase({ kind: "error", error: { title: ADMIN_DISABLED, detail: "Preparing needs ADMIN_KEY set on the server." } });
+        const detail = error.detail || "Preparing needs ADMIN_KEY set on the server.";
+        setPhase({ kind: "error", error: { title: ADMIN_DISABLED, detail } });
       } else {
         setPhase({ kind: "error", error: describeError(error) });
       }
