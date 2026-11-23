@@ -13,8 +13,11 @@ from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
+from rag.comparison.answer import Coverage, write_answer
 from rag.comparison.extract import Extractor, FileResult, prepare
+from rag.comparison.merge import platform_diff, select_items
 from rag.comparison.model import extraction_fingerprint
+from rag.comparison.question import ComparisonQuery
 from rag.comparison.store import ChangeStore
 from rag.config import Settings
 from rag.database import indexed_files
@@ -139,3 +142,28 @@ def prepare_changes(settings: Settings, store: ChangeStore, extractor: Extractor
     """Extract the changes of every release note whose stored rows are missing or out of date."""
     return prepare(Path(settings.documents_dir), store, extractor, extraction_fingerprint(settings.extraction_model),
                    set(versions), progress)
+
+
+def compare(services: Services, store: ChangeStore, query: ComparisonQuery, product: str, versions: list[str],
+            present_notes: set[str], pending_versions: set[str]) -> tuple[Answer, Coverage]:
+    """Answer a version comparison from the extracted release-note changes: every release after query.low up to
+    query.high (of the master `versions`). `present_notes` are the versions with a release note in the library,
+    `pending_versions` those whose rows are stale (still used, and flagged). The chat model writes the answer only
+    with LLM_PROVIDER=anthropic; otherwise the items are listed plainly. With nothing prepared in the range, the
+    fixed reply comes back without reading any rows."""
+    low, high = version_sort_key(query.low), version_sort_key(query.high)
+    in_range = [v for v in sorted(versions, key=version_sort_key) if low < version_sort_key(v) <= high]
+    prepared = store.prepared_versions(product)
+    coverage = Coverage(
+        versions=in_range,
+        prepared=[v for v in in_range if v in prepared],
+        missing_notes=[v for v in in_range if v not in prepared and v not in present_notes],
+        not_prepared=[v for v in in_range if v not in prepared and v in present_notes],
+        pending=[v for v in in_range if v in prepared and v in pending_versions],
+    )
+    if not coverage.prepared:
+        return write_answer(query, [], platform_diff([], []), coverage, None), coverage
+    items = select_items(store.changes(product), query.low, query.high)
+    platforms = platform_diff(store.platforms(product, query.low), store.platforms(product, query.high))
+    chat_model = services.chat_model if services.settings.llm_provider == "anthropic" else None
+    return write_answer(query, items, platforms, coverage, chat_model), coverage

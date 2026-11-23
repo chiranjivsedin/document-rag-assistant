@@ -292,3 +292,85 @@ def test_build_change_store_creates_tables(monkeypatch):
     monkeypatch.setattr(service, "ChangeStore", FakeChangeStore)
     assert service.build_change_store(SETTINGS).url == SETTINGS.database_url
     assert created == [SETTINGS.database_url]
+
+
+def _comparison_store():
+    from rag.comparison.model import ChangeRow, PlatformRow
+
+    def change(kind, version, subject, removed_in=None):
+        return ChangeRow(f"content-management/{version}/release-notes/n.pdf", "content-management", version, kind,
+                         "C", "Search", subject, f"{subject}.", 2, "quote", None, removed_in)
+
+    class FakeChangeStore:
+        def __init__(self):
+            self.asked = []
+
+        def prepared_versions(self, product):
+            self.asked.append(("prepared", product))
+            return {"22.4", "24.4"}
+
+        def changes(self, product):
+            self.asked.append(("changes", product))
+            return [change("new", "22.4", "Facets"), change("discontinued", "24.4", "Old search", "24.4"),
+                    change("new", "16.2", "Before the range")]
+
+        def platforms(self, product, version):
+            self.asked.append(("platforms", product, version))
+            return [PlatformRow(f"content-management/{version}/release-notes/n.pdf", product, version, "database",
+                                "SQL Server", "2016" if version == "16.2" else "2022", "", 9)]
+
+    return FakeChangeStore()
+
+
+class _RaisingModel(FakeListChatModel):
+    def _call(self, *args, **kwargs):
+        raise AssertionError("the model should not be called")
+
+
+def test_compare_skips_model_for_ollama():
+    from rag.comparison.question import ComparisonQuery
+
+    store = _comparison_store()
+    services = Services(settings=SETTINGS, store=FakeStore(), chat_model=_RaisingModel(responses=["x"]))
+    query = ComparisonQuery(low="16.2", high="24.4", topic="", only=None)
+    result, coverage = service.compare(services, store, query, "content-management",
+                                       ["24.4", "16.2", "20.2", "22.4", "23.4"], present_notes={"22.4", "23.4", "24.4"},
+                                       pending_versions={"24.4"})
+    assert coverage.versions == ["20.2", "22.4", "23.4", "24.4"]
+    assert coverage.prepared == ["22.4", "24.4"]
+    assert coverage.missing_notes == ["20.2"] and coverage.not_prepared == ["23.4"] and coverage.pending == ["24.4"]
+    assert result.text.startswith("Covers 4 releases after 16.2 up to 24.4; no release notes: 20.2; "
+                                  "not prepared yet: 23.4; re-extraction pending: 24.4")
+    assert "## Removed" in result.text and "- Old search: Old search. (24.4) [1]" in result.text
+    assert "Before the range" not in result.text
+    assert [d.metadata["version"] for d in result.sources] == ["24.4", "22.4"]
+    assert ("platforms", "content-management", "16.2") in store.asked
+    assert ("platforms", "content-management", "24.4") in store.asked
+
+
+def test_compare_writes_with_the_model_for_anthropic():
+    from rag.comparison.question import ComparisonQuery
+
+    settings = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                             "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"})
+    services = Services(settings=settings, store=FakeStore(),
+                        chat_model=FakeListChatModel(responses=["Facets were added [2]."]))
+    query = ComparisonQuery(low="16.2", high="24.4", topic="", only=None)
+    result, _ = service.compare(services, _comparison_store(), query, "content-management",
+                                ["16.2", "22.4", "24.4"], present_notes={"22.4", "24.4"}, pending_versions=set())
+    assert result.text.endswith("Facets were added [1].")
+    assert [d.metadata["version"] for d in result.sources] == ["22.4"]
+    assert len(result.retrieved) == 2
+
+
+def test_compare_with_nothing_prepared_reads_no_changes():
+    from rag.comparison.answer import NOTHING_PREPARED
+    from rag.comparison.question import ComparisonQuery
+
+    store = _comparison_store()
+    services = Services(settings=SETTINGS, store=FakeStore(), chat_model=_RaisingModel(responses=["x"]))
+    query = ComparisonQuery(low="16.2", high="20.2", topic="", only=None)
+    result, coverage = service.compare(services, store, query, "content-management", ["16.2", "20.2"],
+                                       present_notes={"20.2"}, pending_versions=set())
+    assert result.text == NOTHING_PREPARED and coverage.not_prepared == ["20.2"]
+    assert [a[0] for a in store.asked] == ["prepared"]

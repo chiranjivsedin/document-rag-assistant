@@ -1,6 +1,7 @@
 import pytest
 
-from rag.generation.citations import cited_numbers, has_no_words, only_says_not_stated, tidy_citations
+from rag.generation.citations import (cited_numbers, has_no_words, only_says_not_stated, renumber_citations,
+                                      tidy_citations)
 
 
 @pytest.mark.parametrize("reply", ["[1]", " [1][2]. ", "[1], [2]", "[1, 2]", "[1-3]", "[ 2 ]\n", "", " . "])
@@ -140,3 +141,12 @@ def test_a_reply_left_with_only_invalid_citations_is_not_an_answer():
 ])
 def test_cited_numbers(reply, numbers):
     assert cited_numbers(reply) == numbers
+
+
+def test_renumber_citations():
+    assert renumber_citations("a [7] b [3] c [7]") == ("a [1] b [2] c [1]", [7, 3])
+
+
+def test_renumber_citations_groups_and_ranges():
+    assert renumber_citations("x [4, 2] y [3-4] z") == ("x [1, 2] y [3, 1] z", [4, 2, 3])
+    assert renumber_citations("no citations") == ("no citations", [])
