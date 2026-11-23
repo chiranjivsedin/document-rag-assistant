@@ -105,7 +105,7 @@ def test_existing_document_values_are_not_imported(tags, documents):
 def test_duplicate_label_or_code_differing_only_in_case_is_refused(tags, code, label):
     with pytest.raises(TagConflict):
         tags.add_value("doc_type", code, label)
-    assert len(category(tags, "doc_type").values) == 4
+    assert len(category(tags, "doc_type").values) == 5
 
 
 def test_duplicate_categories_are_refused(tags):

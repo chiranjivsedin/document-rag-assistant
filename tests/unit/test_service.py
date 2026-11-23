@@ -244,3 +244,51 @@ def test_tag_sources_resolves_only_chosen_values():
     assert tags.calls == []
     assert tag_sources(tags, {"module": ["workflow"], "audience": []}) == {"a.md"}
     assert tags.calls == [{"module": ["workflow"]}]
+
+
+def test_known_versions_in_master_order():
+    from types import SimpleNamespace as NS
+
+    from rag.service import known_versions
+
+    class Tags(FakeTagLists):
+        def categories(self):
+            return [NS(key="product", values=[NS(code="x")]),
+                    NS(key="version", values=[NS(code="16.10"), NS(code="16.9"), NS(code="20.2")])]
+
+    assert known_versions(Tags(set())) == ["16.9", "16.10", "20.2"]
+
+
+def test_prepare_changes_uses_documents_dir_and_fingerprint(monkeypatch, tmp_path):
+    from rag.comparison.model import extraction_fingerprint
+
+    settings = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                             "DOCUMENTS_DIR": str(tmp_path), "EXTRACTION_MODEL": "claude-test"})
+    seen = {}
+
+    def fake_prepare(documents_dir, store, extractor, extracted_with, known, progress=None):
+        seen.update(dir=documents_dir, store=store, extractor=extractor, with_=extracted_with, known=known,
+                    progress=progress)
+        return ["result"]
+
+    monkeypatch.setattr(service, "prepare", fake_prepare)
+    store, extractor, progress = object(), object(), print
+    assert service.prepare_changes(settings, store, extractor, ["16.9", "16.10"], progress) == ["result"]
+    assert seen == {"dir": tmp_path, "store": store, "extractor": extractor,
+                    "with_": extraction_fingerprint("claude-test"), "known": {"16.9", "16.10"},
+                    "progress": progress}
+
+
+def test_build_change_store_creates_tables(monkeypatch):
+    created = []
+
+    class FakeChangeStore:
+        def __init__(self, url):
+            self.url = url
+
+        def create_tables(self):
+            created.append(self.url)
+
+    monkeypatch.setattr(service, "ChangeStore", FakeChangeStore)
+    assert service.build_change_store(SETTINGS).url == SETTINGS.database_url
+    assert created == [SETTINGS.database_url]

@@ -4,7 +4,7 @@ Builds the vector store and chat model once, runs an ingest against what the dat
 holds, and answers a question, so each entry point doesn't repeat this glue.
 """
 
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -13,9 +13,13 @@ from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
+from rag.comparison.extract import Extractor, FileResult, prepare
+from rag.comparison.model import extraction_fingerprint
+from rag.comparison.store import ChangeStore
 from rag.config import Settings
 from rag.database import indexed_files
 from rag.generation.llm import Answer, answer
+from rag.dms.tags import TagCategory, version_sort_key
 from rag.generation.prompts import NO_ANSWER
 from rag.ingestion.pipeline import IngestReport, ingest
 from rag.providers import get_chat_model, get_embeddings, get_keyword_search, get_vector_store
@@ -26,6 +30,8 @@ class TagLists(Protocol):
     """What chat needs from the tag lists (rag.dms.tags.TagRepository)."""
 
     def sources_with_tags(self, selected: Mapping[str, Sequence[str]]) -> set[str]: ...
+
+    def categories(self) -> list[TagCategory]: ...
 
 
 @dataclass(frozen=True)
@@ -111,3 +117,25 @@ def tag_sources(tags: TagLists, selected: Mapping[str, Sequence[str]] | None) ->
 def sources_to_show(answer_text: str, docs: list[Document]) -> list[Document]:
     """The passages to list under an answer: none when the model said it doesn't know."""
     return [] if NO_ANSWER in answer_text else docs
+
+
+def build_change_store(settings: Settings) -> ChangeStore:
+    """The store of extracted release-note changes, with its tables created if missing."""
+    store = ChangeStore(settings.database_url)
+    store.create_tables()
+    return store
+
+
+def known_versions(tags: TagLists) -> list[str]:
+    """The version category's codes (active or retired) in version order."""
+    for category in tags.categories():
+        if category.key == "version":
+            return sorted((value.code for value in category.values), key=version_sort_key)
+    return []
+
+
+def prepare_changes(settings: Settings, store: ChangeStore, extractor: Extractor, versions: list[str],
+                    progress: Callable[[int, int], None] | None = None) -> list[FileResult]:
+    """Extract the changes of every release note whose stored rows are missing or out of date."""
+    return prepare(Path(settings.documents_dir), store, extractor, extraction_fingerprint(settings.extraction_model),
+                   set(versions), progress)
