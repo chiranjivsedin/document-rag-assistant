@@ -33,6 +33,35 @@ def test_deprecated_group_keeps_removal_version():
     assert items[0].status == "deprecated" and items[0].will_be_removed_in == "25.2"
 
 
+def test_removal_date_comes_from_the_latest_notice():
+    # Release notes move planned removal dates: the 24.4 note said 25.2, the 25.1 note says 26.1.
+    rows = [row("deprecated", "24.4", subject="Partner Database", deprecated_in="24.1", removed_in="25.2"),
+            row("deprecated", "25.1", subject="Partner Database", deprecated_in="24.1", removed_in="26.1")]
+    [item] = select_items(rows, "16.2", "24.4")
+    assert item.status == "deprecated"
+    assert item.will_be_removed_in == "26.1"
+    assert item.earlier_removal_dates == ["25.2"]
+
+
+def test_removal_date_no_longer_stated_when_the_latest_notice_gives_none():
+    rows = [row("deprecated", "24.4", subject="Partner Database", deprecated_in="24.1", removed_in="25.2"),
+            row("deprecated", "25.1", subject="Partner Database", deprecated_in="24.1", removed_in="26.1"),
+            row("deprecated", "26.2", subject="Partner Database", deprecated_in="24.1")]
+    [item] = select_items(rows, "16.2", "24.4")
+    assert item.will_be_removed_in is None
+    assert item.earlier_removal_dates == ["25.2", "26.1"]
+
+
+def test_latest_release_with_two_notices_uses_the_one_that_gives_a_date():
+    # The platform note and the Content Server note of one release: one names the date, one doesn't.
+    rows = [row("deprecated", "24.2", subject="Old API", deprecated_in="24.1", removed_in="25.2"),
+            row("deprecated", "24.3", subject="Old API", deprecated_in="24.1", removed_in="26.1"),
+            row("deprecated", "24.3", subject="Old API", deprecated_in="24.1", source="p/24.3/cs-release-notes/x.pdf")]
+    [item] = select_items(rows, "16.2", "24.4")
+    assert item.will_be_removed_in == "26.1"
+    assert item.earlier_removal_dates == ["25.2"]
+
+
 def test_same_feature_in_two_releases_stays_two_items():
     items = select_items([row("new", "21.4"), row("new", "22.4")], "16.2", "24.4")
     assert [i.versions for i in items] == [["21.4"], ["22.4"]]

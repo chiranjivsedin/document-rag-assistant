@@ -142,14 +142,30 @@ def _ordered(items: list[Item]) -> list[Item]:
     return sorted(items, key=key)
 
 
+def _removal_plan(item: Item, plain: bool) -> str | None:
+    """How a deprecated item's removal date reads: the latest notice's date, or that it is no longer stated, plus the
+    earlier dates when release notes moved or dropped it. None when no notice ever gave a date."""
+    if item.will_be_removed_in:
+        text = f"will be removed in {item.will_be_removed_in}"
+    elif item.earlier_removal_dates:
+        text = "removal date no longer stated"
+    else:
+        return None
+    if item.earlier_removal_dates:
+        earlier = ", ".join(item.earlier_removal_dates)
+        text += f"; earlier notes said {earlier}" if plain else f" (earlier notes said {earlier})"
+    return text
+
+
 def _plain_line(number: int, item: Item, low: str, high: str) -> str:
     if item.status == "removed":
         label = removal_version(item, low, high)
     elif item.status == "deprecated":
         version, where = _deprecation_label(item, low, high)
         label = version + (f", {where}" if where else "")
-        if item.will_be_removed_in:
-            label += f", will be removed in {item.will_be_removed_in}"
+        plan = _removal_plan(item, plain=True)
+        if plan:
+            label += f", {plan}"
     else:
         label = item.versions[0] + (", changed" if item.status == "changed" else "")
     return f"- {item.subject}: {item.summary} ({label}) [{number}]"
@@ -161,8 +177,9 @@ def _prompt_line(number: int, item: Item, low: str, high: str) -> str:
     elif item.status == "deprecated":
         version, where = _deprecation_label(item, low, high)
         when = f"deprecated in {version}" + (f" ({where})" if where else "")
-        if item.will_be_removed_in:
-            when += f"; will be removed in {item.will_be_removed_in}"
+        plan = _removal_plan(item, plain=False)
+        if plan:
+            when += f"; {plan}"
     else:
         when = f"{item.status} in {item.versions[0]}"
     return f"[{number}] {item.subject} ({when}): {item.summary}"

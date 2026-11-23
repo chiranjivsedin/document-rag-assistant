@@ -1,6 +1,6 @@
 """Version comparison: choose the items of a version range, merge repeats, and diff platform support (no I/O)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from rag.comparison.model import (AREAS, ChangeRow, PlatformRow, classify, covered_versions,
                                   normalise_subject)
@@ -16,8 +16,10 @@ class Item:
     subject: str
     summary: str
     versions: list[str]
-    will_be_removed_in: str | None
+    will_be_removed_in: str | None  # for a deprecated item: the date the most recent notice gives, if any
     citations: list[ChangeRow]
+    # Planned removal dates that older notices gave and a later one moved or dropped, oldest first.
+    earlier_removal_dates: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -40,7 +42,8 @@ def _citation_key(row: ChangeRow) -> tuple:
 def select_items(rows: list[ChangeRow], low: str, high: str) -> list[Item]:
     """Items for low < v <= high. Removed/deprecated notices merge across releases by subject (any removed
     member makes the group removed); new/changed merge only within one version and subject. The merged item's
-    area, subject and summary come from its earliest citation (version order, then source and page)."""
+    area, subject and summary come from its earliest citation (version order, then source and page). A deprecated
+    item's removal date comes from the most recent notice (see _removal_plan)."""
     groups: dict[tuple, list[tuple[ChangeRow, str, str | None]]] = {}
     for r in rows:
         result = classify(r, low, high)
@@ -60,15 +63,29 @@ def select_items(rows: list[ChangeRow], low: str, high: str) -> list[Item]:
         citations = [m[0] for m in members]
         statuses = {m[1] for m in members}
         status = "removed" if "removed" in statuses else members[0][1]
-        will_be = None
+        will_be, earlier = (None, [])
         if status == "deprecated":
-            will_be = next((m[2] for m in members if m[2]), None)
+            will_be, earlier = _removal_plan(members)
         first = citations[0]
         versions = sorted({c.version for c in citations}, key=version_sort_key)
-        items.append(Item(status, first.area, first.subject, first.summary, versions, will_be, citations))
+        items.append(Item(status, first.area, first.subject, first.summary, versions, will_be, citations, earlier))
     items.sort(key=lambda i: (_STATUS_ORDER[i.status], _area_rank(i.area), version_sort_key(i.versions[0]),
                               normalise_subject(i.subject)))
     return items
+
+
+def _removal_plan(members: list[tuple[ChangeRow, str, str | None]]) -> tuple[str | None, list[str]]:
+    """(the planned removal date of the most recent notice, or None when it names none; the different dates older
+    notices gave, oldest first). OpenText moves these dates from release to release (Partner Database: 25.2 in the
+    24.4 notes, 26.1 in 25.1, none from 26.2), so the latest note decides. `members` are sorted by version; of two
+    notices in the latest release (platform and Content Server notes), the one that gives a date wins."""
+    latest = max(version_sort_key(row.version) for row, _, _ in members)
+    final = next((date for row, _, date in members if date and version_sort_key(row.version) == latest), None)
+    earlier: list[str] = []
+    for row, _, date in members:
+        if date and date != final and date not in earlier and version_sort_key(row.version) < latest:
+            earlier.append(date)
+    return final, earlier
 
 
 def _normalised(text: str) -> str:

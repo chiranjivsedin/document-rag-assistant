@@ -63,6 +63,20 @@ def test_nothing_prepared_gives_fixed_reply_without_model():
     assert result.sources == [] and result.retrieved == []
 
 
+def test_moved_or_dropped_removal_dates_are_said_plainly():
+    moved = item("deprecated", "25.1", "Partner Database", deprecated_in="24.1", removed_in="26.1", will_be="26.1")
+    moved.earlier_removal_dates = ["25.2"]
+    dropped = item("deprecated", "26.2", "Project and Community", deprecated_in="24.2")
+    dropped.earlier_removal_dates = ["25.4", "26.1"]
+    plain = write_answer(QUERY, [moved, dropped], PLATFORMS, COVERAGE, None).text
+    assert "(24.1, will be removed in 26.1; earlier notes said 25.2) [1]" in plain
+    assert "(24.2, removal date no longer stated; earlier notes said 25.4, 26.1) [2]" in plain
+    model = RecordingModel(responses=["Partner Database is going [1]."])
+    write_answer(QUERY, [moved, dropped], PLATFORMS, COVERAGE, model)
+    assert "will be removed in 26.1 (earlier notes said 25.2)" in model.prompts[0]
+    assert "removal date no longer stated (earlier notes said 25.4, 26.1)" in model.prompts[0]
+
+
 def test_item_documents_take_the_first_citation():
     docs = item_documents(ITEMS[:1])
     assert docs[0].page_content == "Tempo Box ended with 22.4"
