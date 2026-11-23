@@ -94,3 +94,40 @@ def test_answers_through_the_rag_prompt_and_citation_tidying():
 def test_the_client_is_never_printed():
     shown = repr(ClaudeChatModel(model="claude-opus-5-5", effort="medium", client=FakeClient()))
     assert "FakeClient" not in shown and "client" not in shown
+
+
+SCHEMA = {"type": "object", "additionalProperties": False, "required": ["items"],
+          "properties": {"items": {"type": "array", "items": {"type": "string"}}}}
+
+
+def test_claude_json_extractor_sends_schema_and_parses_json():
+    from rag.claude import ClaudeJsonExtractor
+
+    client = FakeClient(reply(block("thinking", thinking=""), block("text", text='{"items": ["a", "b"]}')))
+    result = ClaudeJsonExtractor(client, "claude-opus-5-5", "high").extract("Rules.", "Pages.", SCHEMA)
+    assert result == {"items": ["a", "b"]}
+    call = client.calls[0]
+    assert call["model"] == "claude-opus-5-5"
+    assert call["system"] == "Rules."
+    assert call["messages"] == [{"role": "user", "content": "Pages."}]
+    assert call["output_config"] == {"effort": "high", "format": {"type": "json_schema", "schema": SCHEMA}}
+    assert call["max_tokens"] == 16000
+    assert call["betas"] == ["server-side-fallback-2026-07-01"] and call["fallbacks"] == "default"
+    assert not {"temperature", "top_p", "top_k", "thinking"} & set(call)
+
+
+def test_claude_json_extractor_raises_on_max_tokens():
+    from rag.claude import ClaudeJsonExtractor
+
+    client = FakeClient(reply(block("text", text='{"items": ["a"'), stop_reason="max_tokens"))
+    with pytest.raises(ClaudeIncomplete, match="max_tokens"):
+        ClaudeJsonExtractor(client, "claude-opus-5-5", "medium").extract("s", "u", SCHEMA)
+
+
+def test_claude_json_extractor_raises_on_refusal_and_skips_fallback_on_other_models():
+    from rag.claude import ClaudeJsonExtractor
+
+    client = FakeClient(reply(stop_reason="refusal", stop_details=SimpleNamespace(category="cyber")))
+    with pytest.raises(ClaudeIncomplete, match="cyber"):
+        ClaudeJsonExtractor(client, "claude-haiku-5-5", "medium").extract("s", "u", SCHEMA)
+    assert "betas" not in client.calls[0] and "fallbacks" not in client.calls[0]

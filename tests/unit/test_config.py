@@ -183,3 +183,11 @@ def test_hybrid_search_switch(raw, expected):
 def test_invalid_hybrid_settings(env, message):
     with pytest.raises(ValueError, match=message):
         get_settings(env)
+
+
+def test_extraction_model_setting_and_validation():
+    assert get_settings({}).extraction_model == "claude-opus-5-5"
+    assert get_settings({"EXTRACTION_MODEL": " claude-sonnet-5-5 "}).extraction_model == "claude-sonnet-5-5"
+    assert get_settings({"EXTRACTION_MODEL": ""}).extraction_model == "claude-opus-5-5"
+    with pytest.raises(ValueError, match="EXTRACTION_MODEL"):
+        get_settings({"EXTRACTION_MODEL": "gemma3:4b"})

@@ -128,3 +128,20 @@ def test_vector_store_adds_the_keyword_search_column_only_with_hybrid_search(mon
     settings = get_settings({"DATABASE_URL": "postgresql://u:p@127.0.0.1:5433/rag", "HYBRID_SEARCH": hybrid})
     assert get_vector_store(settings, embeddings=None) == "store"
     assert calls == ensured
+
+
+def test_get_extractor_needs_anthropic():
+    from rag.claude import ClaudeJsonExtractor
+    from rag.providers import get_extractor
+
+    message = "Preparing comparisons needs LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY"
+    with pytest.raises(ValueError, match=message):
+        get_extractor(get_settings({}))
+    with pytest.raises(ValueError, match=message):
+        get_extractor(get_settings({"LLM_PROVIDER": "anthropic"}))  # no key
+    settings = get_settings({"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-test",
+                             "EXTRACTION_MODEL": "claude-sonnet-5-5", "CLAUDE_EFFORT": "high"})
+    extractor = get_extractor(settings)
+    assert isinstance(extractor, ClaudeJsonExtractor)
+    assert (extractor.model, extractor.effort) == ("claude-sonnet-5-5", "high")
+    assert extractor.client.api_key == "sk-ant-test"

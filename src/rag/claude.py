@@ -1,8 +1,10 @@
 """Claude (the Anthropic API) as a LangChain chat model, so generation works with it unchanged.
 
-Calls go through the official Anthropic SDK. Built only by providers.get_chat_model(); nothing else imports the SDK.
+Calls go through the official Anthropic SDK. Built only by providers.get_chat_model() (and, for the version
+comparison's structured extraction, providers.get_extractor()); nothing else imports the SDK.
 """
 
+import json
 from typing import Any
 
 from langchain_core.language_models import BaseChatModel
@@ -51,18 +53,50 @@ class ClaudeChatModel(BaseChatModel):
             request["system"] = system
         if stop:
             request["stop_sequences"] = stop
-        if self.model in FALLBACK_MODELS:
-            request["betas"] = [FALLBACK_BETA]
-            request["fallbacks"] = "default"
-
-        response = self.client.beta.messages.create(**request)
-        if response.stop_reason == "refusal":
-            category = getattr(response.stop_details, "category", None) or "unspecified"
-            raise ClaudeIncomplete(f"Claude declined the request (category: {category}).")
-        if response.stop_reason == "max_tokens":
-            raise ClaudeIncomplete("Claude's answer was cut off (stop reason: max_tokens).")
+        response = _create(self.client, self.model, request)
         text = "".join(block.text for block in response.content if block.type == "text")
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
+
+
+class ClaudeJsonExtractor:
+    """One Messages API call per extract(), answered as JSON matching `schema` (structured output), so the reply
+    always parses. Every object in the schema needs "additionalProperties": false and all its properties listed
+    in "required"."""
+
+    def __init__(self, client: Any, model: str, effort: str):
+        self.client = client  # anthropic.Anthropic, holding the API key
+        self.model = model
+        self.effort = effort
+
+    def __repr__(self) -> str:
+        return f"ClaudeJsonExtractor(model={self.model!r}, effort={self.effort!r})"
+
+    def extract(self, system: str, user: str, schema: dict) -> dict:
+        response = _create(self.client, self.model, {
+            "model": self.model,
+            "max_tokens": MAX_TOKENS,
+            "system": system,
+            "messages": [{"role": "user", "content": user}],
+            "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
+        })
+        text = next((block.text for block in response.content if block.type == "text"), None)
+        if text is None:
+            raise ClaudeIncomplete("Claude's answer had no text.")
+        return json.loads(text)
+
+
+def _create(client: Any, model: str, request: dict[str, Any]) -> Any:
+    """Send one request (asking for the server-side fallback where the model offers it); a declined or cut-off
+    answer raises ClaudeIncomplete."""
+    if model in FALLBACK_MODELS:
+        request = {**request, "betas": [FALLBACK_BETA], "fallbacks": "default"}
+    response = client.beta.messages.create(**request)
+    if response.stop_reason == "refusal":
+        category = getattr(response.stop_details, "category", None) or "unspecified"
+        raise ClaudeIncomplete(f"Claude declined the request (category: {category}).")
+    if response.stop_reason == "max_tokens":
+        raise ClaudeIncomplete("Claude's answer was cut off (stop reason: max_tokens).")
+    return response
 
 
 def _conversation(messages: list[BaseMessage]) -> list[dict[str, str]]:

@@ -45,6 +45,8 @@ class Settings:
     # With LLM_PROVIDER=anthropic: how much Claude thinks before answering (CLAUDE_EFFORTS), and the API key.
     claude_effort: str = "medium"
     anthropic_api_key: str | None = field(default=None, repr=False)
+    # The Claude model that extracts the change list from release notes (version comparison); needs the key above.
+    extraction_model: str = "claude-opus-5-5"
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -79,6 +81,7 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         admin_key=(env.get("ADMIN_KEY") or "").strip() or None,
         claude_effort=(env.get("CLAUDE_EFFORT") or "medium").strip().lower(),
         anthropic_api_key=(env.get("ANTHROPIC_API_KEY") or "").strip() or None,
+        extraction_model=(env.get("EXTRACTION_MODEL") or "").strip() or "claude-opus-5-5",
     )
     _validate(settings)
     return settings
@@ -128,6 +131,9 @@ def _validate(s: Settings) -> None:
     if s.llm_provider == "anthropic" and not s.llm_model.startswith("claude-"):
         raise ValueError(f"LLM_MODEL {s.llm_model!r} is not a Claude model; set e.g. LLM_MODEL=claude-opus-5-5, "
                          "or remove the line to use that default")
+    if not s.extraction_model.startswith("claude-"):
+        raise ValueError(f"EXTRACTION_MODEL {s.extraction_model!r} is not a Claude model; set e.g. "
+                         "EXTRACTION_MODEL=claude-opus-5-5, or remove the line to use that default")
     if s.claude_effort not in CLAUDE_EFFORTS:
         raise ValueError(f"CLAUDE_EFFORT must be one of {', '.join(CLAUDE_EFFORTS)}, got {s.claude_effort!r}")
     if s.vector_store not in SUPPORTED_VECTOR_STORES:

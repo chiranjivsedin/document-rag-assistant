@@ -6,6 +6,7 @@ a branch here, not changing callers.
 """
 
 from functools import partial
+from typing import TYPE_CHECKING
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
@@ -15,6 +16,9 @@ from rag.config import Settings
 from rag.database import async_database_url, table_exists
 from rag.retrieval.keyword import ensure_text_search, keyword_search
 from rag.retrieval.search import KeywordSearch
+
+if TYPE_CHECKING:
+    from rag.comparison.extract import Extractor
 
 # Chunk metadata kept as real table columns, so retrieval can filter on them in SQL.
 METADATA_COLUMNS = {
@@ -48,6 +52,20 @@ def get_chat_model(settings: Settings) -> BaseChatModel:
 
 # An answer normally takes seconds; this only stops a stuck call from holding a request for the SDK's 10 minutes.
 CLAUDE_TIMEOUT_SECONDS = 120
+# One extraction batch can fill the whole MAX_TOKENS output (thinking plus a long JSON list), which takes minutes.
+EXTRACTION_TIMEOUT_SECONDS = 600
+
+
+def get_extractor(settings: Settings) -> "Extractor":
+    """Claude answering in JSON, for extracting the version comparison's change list (EXTRACTION_MODEL)."""
+    if settings.llm_provider != "anthropic" or not settings.anthropic_api_key:
+        raise ValueError("Preparing comparisons needs LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY")
+    import anthropic
+
+    from rag.claude import ClaudeJsonExtractor
+
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=EXTRACTION_TIMEOUT_SECONDS)
+    return ClaudeJsonExtractor(client, settings.extraction_model, settings.claude_effort)
 
 
 def get_embeddings(settings: Settings) -> Embeddings:
