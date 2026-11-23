@@ -79,3 +79,12 @@ def test_platform_diff_note_for_multi_version_content_server_source():
     low = [prow("16.2", "Oracle", "12c", source="p/16.2/cs-release-notes/cs.pdf")]
     d = platform_diff(low, [prow("24.4", "Oracle", "19c")])
     assert d.as_of_note == "16.2 platform list as of the last update of the 16.2 line (16.7)"
+
+
+def test_platform_diff_ignores_case_and_spacing_but_not_the_version():
+    low = [prow("21.3", "Oracle  Database 19c", ""), prow("21.3", "Windows Server 2019", "")]
+    high = [prow("24.4", "oracle database 19c ", ""), prow("24.4", "Windows server  2019", " "),
+            prow("24.4", "Oracle Database 19c", "19.21")]
+    d = platform_diff(low, high)
+    assert d.dropped == {}
+    assert d.added == {"database": ["Oracle Database 19c 19.21"]}  # a precise version is a different entry

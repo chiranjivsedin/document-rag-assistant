@@ -218,7 +218,9 @@ class PrepareFileResult(BaseModel):
     changes: int
     platforms: int
     dropped: int
-    error: str | None
+    error: str | None = Field(description="A fixed sentence (never an exception's text); null when it succeeded")
+    input_tokens: int = Field(description="Claude input tokens used for this file, retries included")
+    output_tokens: int = Field(description="Claude output tokens used for this file, retries included")
 
 
 class PrepareJobResponse(BaseModel):

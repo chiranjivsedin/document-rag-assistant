@@ -133,3 +133,19 @@ def test_failed_replace_keeps_previous_rows_and_other_sources(store):
     store.replace_file(src, "h3", "m3", [], [])
     assert store.changes("documentum") == [other_change]
     assert store.prepared_files()[other] == ("ho", "mo")
+
+
+def test_one_preparation_lock_at_a_time_across_sessions(store, db_url):
+    first = store.try_preparation_lock()
+    assert first is not None
+    other_process = ChangeStore(db_url, prefix=PREFIX)  # its own connection, like a second process
+    assert other_process.try_preparation_lock() is None
+    assert ChangeStore(db_url, prefix="it_cmp_other_").try_preparation_lock().release() is None  # other tables
+    first.release()
+    first.release()  # releasing twice is harmless
+    with other_process.try_preparation_lock() as second:
+        assert second is not None
+        assert store.try_preparation_lock() is None
+    again = store.try_preparation_lock()
+    assert again is not None
+    again.release()

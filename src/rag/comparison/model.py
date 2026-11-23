@@ -26,10 +26,31 @@ AREAS: tuple[str, ...] = (
     "Other",
 )
 
+# The categories a platform support row may have (an enum in the extraction schema).
+PLATFORM_CATEGORIES: tuple[str, ...] = (
+    "operating system",
+    "database",
+    "application server",
+    "web server",
+    "Java",
+    "browser",
+    "mobile",
+    "Microsoft Office",
+    "SAP",
+    "Salesforce",
+    "Kubernetes",
+    "virtualization",
+    "file format",
+    "other",
+)
+
 # Bump when the extraction prompt or schema changes so files are re-extracted.
-EXTRACTION_VERSION = 1
+EXTRACTION_VERSION = 2
 
 CS_DOC_TYPE = "cs-release-notes"
+
+# Release notes are extracted, and a comparison without a product filter compares, for this product only.
+DEFAULT_COMPARISON_PRODUCT = "content-management"
 
 # Content Server notes that cover several master versions, by folder version.
 _CS_COVERED = {
@@ -37,8 +58,10 @@ _CS_COVERED = {
     "20.2": ["20.2", "20.3", "20.4"],
 }
 
-_UPDATE_16 = re.compile(r"16\.(?P<minor>\d+)\.(?P<patch>\d+)")
-_UPDATE_20_21 = re.compile(r"(20|21)\.\d+")
+# The first version-like token in an update label ("Changes – 16.2.7", "16.2.7 (EP5)", "21.1.0").
+_VERSION_TOKEN = re.compile(r"(?<![\d.])(?P<major>\d+)\.(?P<minor>\d+)(?:\.(?P<patch>\d+))?(?![\d])")
+# Content Server 16 versions a label may name without an update number.
+_CS_16_MINORS = (0, 2, 4, 6, 7)
 
 
 @dataclass(frozen=True)
@@ -70,25 +93,26 @@ class PlatformRow:
 
 
 def version_for_update(update: str) -> str | None:
-    """A Content Server update label (16.2.5) as its master version (16.4); None when unknown."""
-    update = update.strip()
-    match = _UPDATE_16.fullmatch(update)
-    if match:
-        minor, patch = int(match["minor"]), int(match["patch"])
-        if minor == 0:
-            return "16.0"
-        if minor == 2:
-            if patch <= 3:
-                return "16.2"
-            if patch <= 5:
-                return "16.4"
-            if patch <= 9:
-                return "16.6"
-            if patch <= 11:
-                return "16.7"
+    """A Content Server update label as its master version, from the label's first version-like token:
+    16.2.0–16.2.3 → 16.2, 16.2.4–16.2.5 → 16.4, 16.2.6–16.2.9 → 16.6, 16.2.10–16.2.11 → 16.7, 16.0 / 16.0.x → 16.0,
+    16.2 (or 16.4, 16.6, 16.7) alone → itself, 20.x / 21.x (with or without a patch) → major.minor. None when the
+    label has no such token."""
+    match = _VERSION_TOKEN.search(update)
+    if match is None:
         return None
-    if _UPDATE_20_21.fullmatch(update):
-        return update
+    major, minor = int(match["major"]), int(match["minor"])
+    patch = int(match["patch"]) if match["patch"] is not None else None
+    if major == 16:
+        if minor == 2 and patch is not None:
+            for last, version in ((3, "16.2"), (5, "16.4"), (9, "16.6"), (11, "16.7")):
+                if patch <= last:
+                    return version
+            return None
+        if minor == 0 or (minor in _CS_16_MINORS and patch is None):
+            return f"16.{minor}"
+        return None
+    if major in (20, 21):
+        return f"{major}.{minor}"
     return None
 
 

@@ -15,9 +15,11 @@ from rag.comparison.extract import (
     parse_batch,
     pending_files,
     prepare,
+    select_files,
     stale_sources,
+    usage_cost,
 )
-from rag.comparison.model import AREAS, ChangeRow, PlatformRow, extraction_fingerprint
+from rag.comparison.model import AREAS, PLATFORM_CATEGORIES, ChangeRow, PlatformRow, extraction_fingerprint
 from rag.ingestion.loaders import file_metadata
 
 FINGERPRINT = extraction_fingerprint("claude-opus-5-5")
@@ -47,12 +49,14 @@ class FakeStore:
 
 
 class FakeExtractor:
-    """Answers each batch with one 'new' change row per page, quoting the page's whole text. `fail` maps a page
-    number to an exception raised for any batch containing it."""
+    """Answers each batch with one 'new' change row per page, quoting the page's whole text, and reports 1000 input
+    and 100 output tokens per page. `fail` maps a page number to (file name, exception) raised for any batch of
+    that file containing it; a batch of more than `max_pages` pages is cut off (500 in, 64,000 out tokens)."""
 
-    def __init__(self, fail=None):
+    def __init__(self, fail=None, max_pages=None):
         self.calls: list[tuple[str, str, dict]] = []
         self.fail = fail or {}
+        self.max_pages = max_pages
 
     def extract(self, system, user, schema):
         self.calls.append((system, user, schema))
@@ -60,8 +64,14 @@ class FakeExtractor:
         for number, _ in pages:
             if number in self.fail and self.fail[number][0] in user:
                 raise self.fail[number][1]
+        if self.max_pages is not None and len(pages) > self.max_pages:
+            raise ClaudeIncomplete("Claude's answer was cut off (stop reason: max_tokens).", "max_tokens", 500,
+                                   64_000)
         return JsonReply({"changes": [change(page=n, quote=text, subject=f"Feature on page {n}")
-                                      for n, text in pages], "platforms": []}, 0, 0)
+                                      for n, text in pages], "platforms": []}, 1000 * len(pages), 100 * len(pages))
+
+    def pages_asked(self):
+        return [[int(n) for n, _ in PAGE.findall(user)] for _, user, _ in self.calls]
 
 
 def change(**overrides):
@@ -125,11 +135,13 @@ def test_schema_requires_every_field_and_allows_no_others():
     assert change_fields["page"]["type"] == "integer"
     platform_fields = SCHEMA["properties"]["platforms"]["items"]["properties"]
     assert set(platform_fields) == {"category", "product_name", "product_version", "edition", "page"}
+    assert platform_fields["category"]["enum"] == list(PLATFORM_CATEGORIES)
+    assert "Microsoft Office" in PLATFORM_CATEGORIES and "other" in PLATFORM_CATEGORIES
 
 
 def test_system_prompt_names_the_rules():
     for text in ("=== page N ===", "300", "verbatim", "fixed", "known issues", "Windows Server 2019",
-                 "Changes – 16.2.7", *AREAS):
+                 "Changes – 16.2.7", *AREAS, *(f'"{category}"' for category in PLATFORM_CATEGORIES)):
         assert text in SYSTEM_PROMPT
 
 
@@ -293,13 +305,15 @@ def test_cut_off_batch_fails_file_and_keeps_old_rows(docs):
     long = add_file(docs, "23.4", "release-notes", "long.pdf", page_count=14)
     other = add_file(docs, "24.4", "release-notes", "other.pdf")
     store.replace_file(long, "old-hash", FINGERPRINT, ["previous row"], ["previous platform"])
-    cut_off = ClaudeIncomplete("Claude's answer was cut off (stop reason: max_tokens).")
+    cut_off = ClaudeIncomplete("Claude's answer was cut off (stop reason: max_tokens).", "max_tokens")
     extractor = FakeExtractor(fail={14: ("long.pdf", cut_off)})
 
     results = prepare(docs, store, extractor, FINGERPRINT, KNOWN)
 
     by_source = {r.source: r for r in results}
-    assert "cut off" in by_source[long].error
+    assert by_source[long].error == extract.CUT_OFF
+    # pages 12-14 were split until page 14 was asked alone
+    assert [pages for pages in extractor.pages_asked() if 14 in pages] == [[12, 13, 14], [13, 14], [14]]
     assert (by_source[long].changes, by_source[long].platforms) == (0, 0)
     assert store.rows[long] == (["previous row"], ["previous platform"])
     assert store.files[long] == ("old-hash", FINGERPRINT)
@@ -312,7 +326,7 @@ def test_a_file_without_text_fails_without_calling_claude(docs):
     source = add_file(docs, "24.4", "release-notes", "scan.pdf", page_count=0)
     extractor = FakeExtractor()
     (result,) = prepare(docs, store, extractor, FINGERPRINT, KNOWN)
-    assert result.error and "text" in result.error
+    assert result.error == extract.NO_TEXT
     assert extractor.calls == [] and source not in store.files
 
 
@@ -326,3 +340,280 @@ def test_prepare_deletes_rows_of_removed_files(docs):
     assert prepare(docs, store, FakeExtractor(), FINGERPRINT, KNOWN) == []
     assert store.deleted == [gone]
     assert kept in store.files and gone not in store.files
+
+
+# --- quote folding ------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(("page_text", "quote"), [
+    ("Smart View shows the \u201cRecent items\u201d widget by default.", 'Smart View shows the "Recent items" widget'),
+    ("Smart View shows the \u2018Recent\u2019 widget by default.", "Smart View shows the 'Recent' widget"),
+    ("Upgrade from 16.2.4 \u2013 16.2.11 is supported directly.", "Upgrade from 16.2.4 - 16.2.11 is supported"),
+    ("Upgrade from 16.2.4 \u2014 16.2.11 is supported directly.", "Upgrade from 16.2.4 - 16.2.11 is supported"),
+    ("The non\u2011breaking hyphen is used in the setting name.", "The non-breaking hyphen is used in the setting"),
+    ("The \ufb01le \ufb02ow uses o\ufb03ce and e\ufb00ect rules.", "The file flow uses office and effect rules"),
+    ("Content\u00a0Server 24.4 adds\u2009a new archive option.", "Content Server 24.4 adds a new archive option"),
+    ("The admini\u00adstration pages were redesigned.", "The administration pages were redesigned"),
+    ("The admini\u00ad\nstration pages were redesigned.", "The administration pages were redesigned"),
+    ("The workflow designer now sup-\nports parallel steps.", "The workflow designer now supports parallel steps"),
+    ("Install on a Content-\nServer node first.", "Install on a Content-Server node first"),
+    ("THE NAVIGATION MENU NOW SUPPORTS PINNED FAVOURITES.", "The navigation menu now supports pinned favourites"),
+])
+def test_quote_check_folds_typography(page_text, quote):
+    data = {"changes": [change(page=5, quote=quote)], "platforms": []}
+    changes, _, dropped = parse_batch(data, pending(), {5: page_text}, KNOWN)
+    assert (len(changes), dropped) == (1, 0)
+    assert changes[0].quote == " ".join(quote.split())  # stored as given, whitespace collapsed
+
+
+@pytest.mark.parametrize(("page_text", "quote"), [
+    ('Smart View shows the "Recent items" widget by default.', "Smart View shows the \u201cRecent items\u201d widget"),
+    ("Upgrade from 16.2.4 - 16.2.11 is supported directly.", "Upgrade from 16.2.4 \u2013 16.2.11 is supported"),
+    ("The file flow uses office rules.", "The \ufb01le \ufb02ow uses o\ufb03ce rules"),
+    ("Content Server 24.4 adds a new archive option.", "Content\u00a0Server 24.4 adds a new archive"),
+])
+def test_quote_check_folds_the_quote_too(page_text, quote):
+    data = {"changes": [change(page=5, quote=quote)], "platforms": []}
+    assert parse_batch(data, pending(), {5: page_text}, KNOWN)[2] == 0
+
+
+def test_fold_text():
+    assert extract.fold_text("  A\u00a0\u201cB\u201d \u2013\n\nC  ") == 'a "b" - c'
+    assert extract.fold_text("sup-\nports") == "supports"
+    assert extract.fold_text("sup-\nports", join_hyphenation=False) == "sup-ports"
+    assert extract.fold_text("Content-\nServer") == "content- server"  # capital after the hyphen: not joined
+
+
+def test_short_quotes_are_dropped():
+    page = {5: "Webtop is removed. Smart View is the only client now."}
+    data = {"changes": [change(page=5, quote="Webtop is removed."),  # 18 characters
+                        change(page=5, quote="Smart View is the only client")],  # 29 characters
+            "platforms": []}
+    changes, _, dropped = parse_batch(data, pending(), page, KNOWN)
+    assert [c.quote for c in changes] == ["Smart View is the only client"]
+    assert dropped == 1 and extract.MIN_QUOTE_CHARS == 20
+
+
+# --- platform categories and Content Server versions --------------------------------------------------------------
+
+def test_platform_rows_with_an_unknown_category_are_dropped():
+    data = {"changes": [], "platforms": [platform(), platform(category="Database"), platform(category="Java"),
+                                         platform(category="cloud"), platform(category="")]}
+    _, platforms, dropped = parse_batch(data, pending(), PAGES, KNOWN)
+    assert [p.category for p in platforms] == ["database", "Java"]
+    assert dropped == 3
+
+
+@pytest.mark.parametrize(("update", "version"), [
+    ("Changes \u2013 16.2.7", "16.6"), ("16.2.7 (EP5)", "16.6"), ("16.2", "16.2"), ("16.2.11", "16.7"),
+    ("16.0.3", None), ("20.3", None), ("16.2.12", None), ("", None)])
+def test_cs_note_covering_several_versions_keeps_only_rows_of_those_versions(update, version):
+    data = {"changes": [change(update=update)], "platforms": []}
+    changes, _, dropped = parse_batch(data, pending("16.2", "cs-release-notes"), PAGES, KNOWN)
+    assert [c.version for c in changes] == ([version] if version else [])
+    assert dropped == (0 if version else 1)
+
+
+def test_cs_note_of_the_20_line_maps_updates_with_a_patch():
+    data = {"changes": [change(update="Changes \u2013 20.3"), change(update="20.4.1"), change(update="20.5"),
+                        change(update="21.1")], "platforms": []}
+    changes, _, dropped = parse_batch(data, pending("20.2", "cs-release-notes"), PAGES, KNOWN)
+    assert [c.version for c in changes] == ["20.3", "20.4"]
+    assert dropped == 2
+
+
+@pytest.mark.parametrize("folder", ["16.0", "21.1", "21.2"])
+def test_cs_note_covering_one_version_gives_every_row_that_version(folder):
+    data = {"changes": [change(update=""), change(update="Changes \u2013 16.0.3"), change(update="21.1.0"),
+                        change(update="20.5"), change(update="EP5")], "platforms": []}
+    changes, _, dropped = parse_batch(data, pending(folder, "cs-release-notes"), PAGES, KNOWN)
+    assert [c.version for c in changes] == [folder] * 5
+    assert dropped == 0
+
+
+# --- product, selection, usage ------------------------------------------------------------------------------------
+
+def test_only_the_comparison_products_release_notes_are_pending(docs):
+    store = FakeStore()
+    mine = add_file(docs, "24.4", "release-notes", "mine.pdf")
+    folder = docs / "documentum" / "16.2" / "release-notes"
+    folder.mkdir(parents=True)
+    (folder / "other.pdf").write_text("x", encoding="utf-8")
+    FILE_PAGES["other.pdf"] = ["Documentum 16.2 adds a feature to its clients."]
+    other = "documentum/16.2/release-notes/other.pdf"
+    store.replace_file(other, "hash", FINGERPRINT, [], [])  # prepared before the product filter: now stale
+    assert [f.source for f in pending_files(docs, store, FINGERPRINT)] == [mine]
+    assert stale_sources(docs, store) == [other]
+
+
+def test_select_files_by_source_part_and_limit():
+    files = [pending("16.2", "cs-release-notes", "cs.pdf"), pending("23.4"), pending("24.4", name="a.pdf"),
+             pending("24.4", name="b.pdf")]
+
+    def sources(chosen):
+        return [f.source for f in chosen]
+
+    assert sources(select_files(files)) == sources(files)
+    assert sources(select_files(files, only=["24.4/"])) == sources(files[2:])
+    assert sources(select_files(files, only=["content-management\\23.4\\release-notes\\notes.pdf", "cs.pdf"])) == \
+        sources(files[:2])
+    assert sources(select_files(files, limit=1)) == sources(files[:1])
+    assert sources(select_files(files, only=["24.4"], limit=1)) == sources(files[2:3])
+    assert select_files(files, only=["nothing"]) == []
+
+
+def test_usage_cost():
+    assert usage_cost(1_000_000, 100_000, "claude-opus-5-5") == pytest.approx(4.0 + 2.0)
+    assert usage_cost(1_000_000, 0, "unknown-model") == pytest.approx(4.0)
+
+
+def test_prepare_runs_only_the_chosen_sources(docs):
+    store = FakeStore()
+    first = add_file(docs, "23.4", "release-notes", "first.pdf")
+    second = add_file(docs, "24.4", "release-notes", "second.pdf")
+    results = prepare(docs, store, FakeExtractor(), FINGERPRINT, KNOWN, sources={second})
+    assert [r.source for r in results] == [second]
+    assert first not in store.files and second in store.files
+
+
+def test_results_report_token_usage(docs):
+    store = FakeStore()
+    source = add_file(docs, "24.4", "release-notes", "long.pdf", page_count=14)
+    (result,) = prepare(docs, store, FakeExtractor(), FINGERPRINT, KNOWN)
+    # pages 1-12 and 12-14: 15 pages read
+    assert (result.input_tokens, result.output_tokens) == (15_000, 1_500)
+    assert result.source == source and result.error is None
+
+
+def test_a_cut_off_batch_is_split_until_it_fits(docs):
+    store = FakeStore()
+    source = add_file(docs, "24.4", "release-notes", "dense.pdf", page_count=12)
+    extractor = FakeExtractor(max_pages=4)
+    (result,) = prepare(docs, store, extractor, FINGERPRINT, KNOWN)
+    assert result.error is None and result.changes == 12
+    assert [c.page for c in store.rows[source][0]] == list(range(1, 13))
+    assert extractor.pages_asked() == [list(range(1, 13)), list(range(1, 7)), [1, 2, 3], [4, 5, 6],
+                                       list(range(7, 13)), [7, 8, 9], [10, 11, 12]]
+    # the three cut-off answers are paid too
+    assert (result.input_tokens, result.output_tokens) == (3 * 500 + 12_000, 3 * 64_000 + 1_200)
+
+
+def test_a_single_page_cut_off_fails_the_file_with_its_usage(docs):
+    store = FakeStore()
+    source = add_file(docs, "24.4", "release-notes", "dense.pdf", page_count=2)
+    extractor = FakeExtractor(max_pages=0)
+    (result,) = prepare(docs, store, extractor, FINGERPRINT, KNOWN)
+    assert result.error == extract.CUT_OFF
+    assert extractor.pages_asked() == [[1, 2], [1]]  # page 1 alone is cut off: the file fails there
+    assert (result.input_tokens, result.output_tokens) == (2 * 500, 2 * 64_000)
+    assert source not in store.files
+
+
+# --- errors -------------------------------------------------------------------------------------------------------
+
+SECRET = "password=hunter2 at C:\\Users\\admin\\secret.pdf via 10.1.2.3:5432"
+API_URL = "https://api.anthropic.com/v1/messages"
+
+
+def anthropic_error(name, status):
+    import anthropic
+    import httpx2
+
+    request = httpx2.Request("POST", API_URL)
+    return getattr(anthropic, name)(SECRET, response=httpx2.Response(status, request=request),
+                                    body={"error": SECRET})
+
+
+def anthropic_connection_error():
+    import anthropic
+    import httpx2
+
+    return anthropic.APIConnectionError(message=SECRET, request=httpx2.Request("POST", API_URL))
+
+
+@pytest.mark.parametrize(("error", "message"), [
+    (RuntimeError(SECRET), extract.FAILED),
+    (ValueError(SECRET), extract.FAILED),
+    (KeyError(SECRET), extract.FAILED),
+    (ClaudeIncomplete(SECRET, "refusal"), extract.DECLINED),
+    (ClaudeIncomplete(SECRET, "no_text"), extract.MODEL_FAILED),
+])
+def test_a_files_error_is_a_fixed_sentence_never_the_exceptions_text(docs, error, message):
+    store = FakeStore()
+    add_file(docs, "24.4", "release-notes", "notes.pdf")
+    (result,) = prepare(docs, store, FakeExtractor(fail={1: ("notes.pdf", error)}), FINGERPRINT, KNOWN)
+    assert result.error == message
+    assert "hunter2" not in repr(result) and "10.1.2.3" not in repr(result)
+
+
+def test_model_service_errors_and_timeouts_fail_only_that_file(docs):
+    import anthropic
+    import httpx2
+
+    store = FakeStore()
+    add_file(docs, "23.4", "release-notes", "a.pdf")
+    add_file(docs, "24.1", "release-notes", "b.pdf")
+    add_file(docs, "24.4", "release-notes", "c.pdf")
+    timeout = anthropic.APITimeoutError(request=httpx2.Request("POST", API_URL))
+    extractor = FakeExtractor(fail={1: ("a.pdf", anthropic_error("RateLimitError", 429)), 2: ("b.pdf", timeout)})
+    results = prepare(docs, store, extractor, FINGERPRINT, KNOWN)
+    assert [r.error for r in results] == [extract.MODEL_FAILED, extract.TOO_SLOW, None]
+    assert "hunter2" not in repr(results)
+
+
+def test_an_unreadable_file_fails_only_that_file(docs, monkeypatch):
+    store = FakeStore()
+    bad = add_file(docs, "23.4", "release-notes", "bad.pdf")
+    good = add_file(docs, "24.4", "release-notes", "good.pdf")
+    real_pages = extract._pages
+
+    def pages(path, documents_dir):
+        if path.name == "bad.pdf":
+            raise PermissionError(SECRET)  # an OSError, but not a service outage
+        return real_pages(path, documents_dir)
+
+    monkeypatch.setattr(extract, "_pages", pages)
+    results = prepare(docs, store, FakeExtractor(), FINGERPRINT, KNOWN)
+    assert [(r.source, r.error) for r in results] == [(bad, extract.UNREADABLE), (good, None)]
+
+
+@pytest.mark.parametrize(("make_error", "message"), [
+    (lambda: anthropic_error("AuthenticationError", 401), extract.KEY_REJECTED),
+    (lambda: anthropic_error("PermissionDeniedError", 403), extract.KEY_REJECTED),
+    (anthropic_connection_error, extract.UNAVAILABLE),
+])
+def test_errors_that_repeat_for_every_file_stop_the_run(docs, make_error, message):
+    store = FakeStore()
+    first = add_file(docs, "23.4", "release-notes", "a.pdf")
+    second = add_file(docs, "24.1", "release-notes", "b.pdf")
+    third = add_file(docs, "24.4", "release-notes", "c.pdf")
+    gone = "content-management/22.4/release-notes/gone.pdf"
+    store.replace_file(gone, "hash", FINGERPRINT, [], [])
+    extractor, progress = FakeExtractor(fail={1: ("a.pdf", make_error())}), []
+    results = prepare(docs, store, extractor, FINGERPRINT, KNOWN,
+                      progress=lambda done, total: progress.append((done, total)))
+    assert [r.source for r in results] == [first, second, third]
+    assert results[0].error == message
+    stopped = f"Not attempted: the run stopped after {first} failed ({message.rstrip('.')})."
+    assert [r.error for r in results[1:]] == [stopped, stopped]
+    assert len(extractor.calls) == 1  # no further paid calls
+    assert progress == [(0, 3), (1, 3), (2, 3), (3, 3)]
+    assert gone in store.files  # nothing is deleted after a stopped run
+    assert "hunter2" not in repr(results)
+
+
+def test_the_database_failing_while_storing_stops_the_run(docs):
+    import psycopg
+
+    class DownStore(FakeStore):
+        def replace_file(self, *args):
+            raise psycopg.OperationalError(SECRET)
+
+    store = DownStore()
+    add_file(docs, "23.4", "release-notes", "a.pdf")
+    second = add_file(docs, "24.4", "release-notes", "b.pdf")
+    extractor = FakeExtractor()
+    results = prepare(docs, store, extractor, FINGERPRINT, KNOWN)
+    assert results[0].error == extract.UNAVAILABLE
+    assert results[1].source == second and results[1].error.startswith("Not attempted: the run stopped after")
+    assert len(extractor.calls) == 1
+    assert "hunter2" not in repr(results)

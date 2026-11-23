@@ -1,10 +1,13 @@
 """The version comparison's "Prepare for comparison" button: what is waiting to be extracted (open to everyone, with
 a cost estimate) and the admin-only job that extracts it with Claude. The job runs in a background thread; clients
 poll it by its id. Like ingestion it lives in memory and one runs at a time, and it never starts while an
-ingestion job runs."""
+ingestion job runs. A PostgreSQL advisory lock, held from the request until the job ends, also keeps it from
+running at the same time as scripts/extract_changes.py (or another server process).
+
+File errors in the results are extract.py's fixed sentences, shown as they are: these endpoints are open, so no
+exception text ever reaches them."""
 
 import logging
-import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -24,7 +27,7 @@ from rag.api.schemas import (
     PrepareStarted,
 )
 from rag.api.tags import require_admin
-from rag.comparison.extract import estimate_cost, pending_files
+from rag.comparison.extract import PREPARATION_RUNNING_ELSEWHERE, estimate_cost, pending_files
 from rag.comparison.model import extraction_fingerprint
 from rag.comparison.store import ChangeStore
 from rag.config import Settings
@@ -36,16 +39,6 @@ from rag.service import known_versions, prepare_changes
 logger = logging.getLogger(__name__)
 
 PREPARE_FAILED = "Preparing the comparison failed. See the server log."
-CUT_OFF = "Claude's answer was cut off"
-
-
-def plain_error(error: str | None) -> str | None:
-    """A file's error without the Python class name in front; Claude's incomplete answers get a plain sentence."""
-    if error is None:
-        return None
-    if error.startswith("ClaudeIncomplete"):
-        return CUT_OFF
-    return re.sub(r"^[A-Za-z_][\w.]*: ", "", error, count=1)
 
 
 def failure_message(error: Exception) -> str:
@@ -59,7 +52,8 @@ def job_body(job: PrepareJob) -> PrepareJobResponse:
         job_id=job.id, status=job.status, started_at=job.started_at, finished_at=job.finished_at,
         done=job.done, total=job.total, error=job.error,
         results=[PrepareFileResult(source=r.source, changes=r.changes, platforms=r.platforms, dropped=r.dropped,
-                                   error=plain_error(r.error)) for r in job.results])
+                                   error=r.error, input_tokens=r.input_tokens, output_tokens=r.output_tokens)
+                 for r in job.results])
 
 
 def comparison_routes(settings: Settings, get_store: Callable[[], ChangeStore],
@@ -115,27 +109,41 @@ def comparison_routes(settings: Settings, get_store: Callable[[], ChangeStore],
             raise HTTPException(status_code=503, detail=str(error))
         store = guarded(get_store)
         versions = guarded(lambda: known_versions(get_tags()))
+        lock = guarded(store.try_preparation_lock)
+        if lock is None:
+            return JSONResponse(status_code=409, content={"detail": PREPARATION_RUNNING_ELSEWHERE})
         try:
             job = prepare_jobs.start()
         except JobAlreadyRunning as already:
+            lock.release()
             return conflict("A preparation job is already running.", already.job.id)
+        except BaseException:
+            lock.release()
+            raise
         try:
-            threading.Thread(target=run_job, args=(job.id, store, extractor, versions),
+            threading.Thread(target=run_job, args=(job.id, store, extractor, versions, lock),
                              name=f"prepare-{job.id[:8]}", daemon=True).start()
-        except Exception:
+        except BaseException:
+            lock.release()
             prepare_jobs.fail(job.id, PREPARE_FAILED)
             raise
         return PrepareStarted(job_id=job.id)
 
-    def run_job(job_id, store, extractor, versions) -> None:
+    def run_job(job_id, store, extractor, versions, lock) -> None:
+        # The lock is released before the job is marked finished, so a client that sees it finished can start the
+        # next one at once.
         try:
             results = prepare_changes(settings, store, extractor, versions,
                                       progress=lambda done, total: prepare_jobs.progress(job_id, done, total))
         except Exception as error:
             logger.error("Preparation job %s failed", job_id, exc_info=error)
+            lock.release()
             prepare_jobs.fail(job_id, failure_message(error))
         else:
+            lock.release()
             prepare_jobs.succeed(job_id, results)
+        finally:
+            lock.release()  # releasing again does nothing
 
     @router.get("/prepare/{job_id}", response_model=PrepareJobResponse, responses={404: {"model": ErrorResponse}})
     def prepare_status(job_id: str) -> PrepareJobResponse:

@@ -12,6 +12,13 @@ def test_update_labels_map_to_master_versions():
         ["16.0", "16.2", "16.2", "16.4", "16.4", "16.6", "16.6", "16.7", "16.7", "20.3", "21.2", None, None]
 
 
+def test_update_labels_are_found_inside_headings():
+    labels = {"Changes – 16.2.7": "16.6", "16.2.7 (EP5)": "16.6", "Update 16.2.10": "16.7", "16.2": "16.2",
+              "16.0": "16.0", "16.0.3": "16.0", "21.1.0": "21.1", "20.4.1": "20.4", "Changes – 20.3": "20.3",
+              "21.2": "21.2", "16.4": "16.4", "": None, "EP5": None, "Update 22.1": None, "16.3": None}
+    assert {label: version_for_update(label) for label in labels} == labels
+
+
 def test_covered_versions():
     assert covered_versions("16.2", "cs-release-notes") == ["16.2", "16.4", "16.6", "16.7"]
     assert covered_versions("20.2", "cs-release-notes") == ["20.2", "20.3", "20.4"]

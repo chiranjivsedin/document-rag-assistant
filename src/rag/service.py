@@ -180,10 +180,12 @@ def release_note_versions(documents: Iterable[LibraryDocument], prepared_files: 
 
 
 def prepare_changes(settings: Settings, store: ChangeStore, extractor: Extractor, versions: list[str],
-                    progress: Callable[[int, int], None] | None = None) -> list[FileResult]:
-    """Extract the changes of every release note whose stored rows are missing or out of date."""
+                    progress: Callable[[int, int], None] | None = None,
+                    sources: Iterable[str] | None = None) -> list[FileResult]:
+    """Extract the changes of every release note whose stored rows are missing or out of date (with `sources`, only
+    of those files). Callers hold store.try_preparation_lock() around it, so only one process prepares at a time."""
     return prepare(Path(settings.documents_dir), store, extractor, extraction_fingerprint(settings.extraction_model),
-                   set(versions), progress)
+                   set(versions), progress, None if sources is None else set(sources))
 
 
 def compare(services: Services, store: ChangeStore, query: ComparisonQuery, product: str, versions: list[str],

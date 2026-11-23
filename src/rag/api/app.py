@@ -36,7 +36,7 @@ from rag.api.schemas import (
     IngestReportBody,
 )
 from rag.comparison.answer import Coverage
-from rag.comparison.model import extraction_fingerprint
+from rag.comparison.model import DEFAULT_COMPARISON_PRODUCT, extraction_fingerprint
 from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
 from rag.comparison.store import ChangeStore
 from rag.config import Settings, get_settings
@@ -62,8 +62,6 @@ from rag.service import (
 logger = logging.getLogger(__name__)
 
 INGEST_FAILED = "Ingestion failed unexpectedly; see the server log."
-# A version comparison without a product filter compares this product's release notes.
-DEFAULT_COMPARISON_PRODUCT = "content-management"
 
 
 def create_app(settings: Settings | None = None, services: Services | None = None,

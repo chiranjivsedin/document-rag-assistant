@@ -1,5 +1,7 @@
 """PostgreSQL store for the extracted release changes and platform support (raw SQL, like dms/tags.py)."""
 
+import logging
+import zlib
 from dataclasses import astuple, fields
 
 from psycopg import sql
@@ -7,8 +9,40 @@ from psycopg import sql
 from rag.comparison.model import ChangeRow, PlatformRow, covered_versions
 from rag.database import connect
 
+logger = logging.getLogger(__name__)
+
 _CHANGE_COLUMNS = [f.name for f in fields(ChangeRow)]
 _PLATFORM_COLUMNS = [f.name for f in fields(PlatformRow)]
+
+# The high half of the advisory lock key that lets one preparation run at a time across processes (the API and
+# scripts/extract_changes.py); the low half is a checksum of the table prefix, so test tables lock separately.
+_PREPARE_LOCK_CLASS = 0x52414743  # "RAGC"
+
+
+class PreparationLock:
+    """A held PostgreSQL session advisory lock on its own connection; release() unlocks it and closes the
+    connection (closing alone would also release it). Usable as a context manager."""
+
+    def __init__(self, conn, key: int):
+        self._conn = conn
+        self._key = key
+
+    def release(self) -> None:
+        if self._conn is None:
+            return
+        conn, self._conn = self._conn, None
+        try:
+            conn.execute("SELECT pg_advisory_unlock(%s)", (self._key,))
+        except Exception as error:  # the lock ends with the session anyway
+            logger.warning("Couldn't release the preparation lock cleanly", exc_info=error)
+        finally:
+            conn.close()
+
+    def __enter__(self) -> "PreparationLock":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.release()
 
 
 class ChangeStore:
@@ -20,6 +54,22 @@ class ChangeStore:
         self._url = database_url
         self._changes, self._platforms, self._files = (sql.Identifier(n) for n in names)
         self._prefix = prefix
+        self._lock_key = (_PREPARE_LOCK_CLASS << 32) | zlib.crc32(prefix.encode("utf-8"))
+
+    def try_preparation_lock(self) -> PreparationLock | None:
+        """Take the lock that lets one preparation run at a time, across processes, or None when another session
+        holds it. The lock lives on a dedicated connection until released."""
+        conn = connect(self._url)
+        try:
+            conn.autocommit = True
+            taken = conn.execute("SELECT pg_try_advisory_lock(%s)", (self._lock_key,)).fetchone()[0]
+        except BaseException:
+            conn.close()
+            raise
+        if not taken:
+            conn.close()
+            return None
+        return PreparationLock(conn, self._lock_key)
 
     def create_tables(self) -> None:
         index = lambda table, cols: sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} ({})").format(  # noqa: E731

@@ -288,9 +288,9 @@ def test_prepare_changes_uses_documents_dir_and_fingerprint(monkeypatch, tmp_pat
                              "DOCUMENTS_DIR": str(tmp_path), "EXTRACTION_MODEL": "claude-test"})
     seen = {}
 
-    def fake_prepare(documents_dir, store, extractor, extracted_with, known, progress=None):
+    def fake_prepare(documents_dir, store, extractor, extracted_with, known, progress=None, sources=None):
         seen.update(dir=documents_dir, store=store, extractor=extractor, with_=extracted_with, known=known,
-                    progress=progress)
+                    progress=progress, sources=sources)
         return ["result"]
 
     monkeypatch.setattr(service, "prepare", fake_prepare)
@@ -298,7 +298,9 @@ def test_prepare_changes_uses_documents_dir_and_fingerprint(monkeypatch, tmp_pat
     assert service.prepare_changes(settings, store, extractor, ["16.9", "16.10"], progress) == ["result"]
     assert seen == {"dir": tmp_path, "store": store, "extractor": extractor,
                     "with_": extraction_fingerprint("claude-test"), "known": {"16.9", "16.10"},
-                    "progress": progress}
+                    "progress": progress, "sources": None}
+    service.prepare_changes(settings, store, extractor, [], sources=["a.pdf"])
+    assert seen["sources"] == {"a.pdf"}
 
 
 def test_build_change_store_creates_tables(monkeypatch):

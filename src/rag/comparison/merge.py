@@ -71,14 +71,25 @@ def select_items(rows: list[ChangeRow], low: str, high: str) -> list[Item]:
     return items
 
 
-def _entries(rows: list[PlatformRow]) -> set[tuple[str, str, str]]:
-    return {(r.category, r.product_name.strip(), r.product_version.strip()) for r in rows}
+def _normalised(text: str) -> str:
+    return " ".join(text.split()).casefold()
 
 
-def _group(entries: set[tuple[str, str, str]]) -> dict[str, list[str]]:
+def _entries(rows: list[PlatformRow]) -> dict[tuple[str, str, str], tuple[str, str]]:
+    """Entries keyed by (category, product name, product version), the names compared ignoring case and spacing,
+    each with the (category, 'name version') shown for it (from the first row, in sorted order)."""
+    entries: dict[tuple[str, str, str], tuple[str, str]] = {}
+    for r in sorted(rows, key=lambda r: (r.category, r.product_name, r.product_version)):
+        key = (r.category, _normalised(r.product_name), _normalised(r.product_version))
+        shown = " ".join(f"{r.product_name} {r.product_version}".split())
+        entries.setdefault(key, (r.category, shown))
+    return entries
+
+
+def _group(entries: list[tuple[str, str]]) -> dict[str, list[str]]:
     out: dict[str, list[str]] = {}
-    for category, name, version in sorted(entries):
-        out.setdefault(category, []).append(f"{name} {version}".strip())
+    for category, shown in sorted(entries):
+        out.setdefault(category, []).append(shown)
     return out
 
 
@@ -97,9 +108,10 @@ def _as_of_note(rows: list[PlatformRow]) -> str | None:
 
 
 def platform_diff(low_rows: list[PlatformRow], high_rows: list[PlatformRow]) -> PlatformDiff:
-    """Platform support removed and added between two releases, ignoring edition. Entries read
-    'product_name product_version', grouped by category and sorted."""
+    """Platform support removed and added between two releases, ignoring edition and differences of case or
+    spacing in the names. Entries read 'product_name product_version', grouped by category and sorted."""
     low, high = _entries(low_rows), _entries(high_rows)
     notes = [n for n in (_as_of_note(low_rows), _as_of_note(high_rows)) if n]
-    return PlatformDiff(_group(low - high), _group(high - low), bool(low_rows), bool(high_rows),
-                        "; ".join(notes) or None)
+    dropped = [shown for key, shown in low.items() if key not in high]
+    added = [shown for key, shown in high.items() if key not in low]
+    return PlatformDiff(_group(dropped), _group(added), bool(low_rows), bool(high_rows), "; ".join(notes) or None)
