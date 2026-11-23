@@ -13,7 +13,7 @@ from rag.comparison.extract import estimate_cost, pending_files
 from rag.comparison.model import extraction_fingerprint
 from rag.config import get_settings
 from rag.dms.tags import TagRepository
-from rag.health import check_services
+from rag.health import check_extraction_services
 from rag.providers import get_extractor
 from rag.service import build_change_store, known_versions, prepare_changes
 
@@ -28,7 +28,7 @@ def main() -> int:
     if not documents_dir.is_dir():
         print(f"Documents folder not found: {documents_dir}", file=sys.stderr)
         return 1
-    problems = check_services(settings, need_chat_model=False)
+    problems = check_extraction_services(settings, need_claude=args.yes)
     if problems:
         print("\n".join(problems), file=sys.stderr)
         return 1
@@ -45,7 +45,7 @@ def main() -> int:
         print("Nothing was sent. Run again with --yes to extract.")
         return 0
     if not pending:
-        return 0
+        print("Nothing to prepare.")
 
     try:
         extractor = get_extractor(settings)

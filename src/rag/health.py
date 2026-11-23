@@ -28,6 +28,18 @@ def check_services(settings: Settings, need_chat_model: bool) -> list[str]:
     return problems
 
 
+def check_extraction_services(settings: Settings, need_claude: bool) -> list[str]:
+    """Problems for extracting release-note changes: the database, and with `need_claude` the Claude setup.
+    Ollama is not used, so it is not checked."""
+    problems = _database_problems(settings.database_url)
+    if need_claude:
+        if settings.llm_provider != "anthropic":
+            problems.append("Preparing comparisons needs LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY")
+        else:
+            problems += _claude_problems(settings)
+    return problems
+
+
 def _ollama_problems(base_url: str, models: list[str]) -> list[str]:
     try:
         with urlopen(f"{base_url.rstrip('/')}/api/tags", timeout=5) as response:

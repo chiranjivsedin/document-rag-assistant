@@ -106,3 +106,31 @@ def test_wrong_password_gets_its_own_hint(monkeypatch):
 def test_missing_database_url():
     [message] = health.check_services(get_settings({}), need_chat_model=False)
     assert message.startswith("DATABASE_URL is not set")
+
+
+def test_extraction_checks_ignore_ollama(monkeypatch):
+    def down(url, timeout):
+        raise URLError("refused")
+
+    monkeypatch.setattr(health, "urlopen", down)
+    assert health.check_extraction_services(SETTINGS, need_claude=False) == []
+
+
+def test_extraction_checks_report_the_database(monkeypatch):
+    monkeypatch.setattr(health.database, "connect", db_down)
+    problems = health.check_extraction_services(SETTINGS, need_claude=False)
+    assert len(problems) == 1 and "Can't connect to the database" in problems[0]
+
+
+def test_extraction_checks_claude_only_when_needed(monkeypatch):
+    monkeypatch.setattr(health, "find_spec", lambda name: object())
+    ollama_settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "LLM_PROVIDER": "ollama"})
+    no_key = get_settings({"DATABASE_URL": SETTINGS.database_url, "LLM_PROVIDER": "anthropic",
+                           "ANTHROPIC_API_KEY": ""})
+    with_key = get_settings({"DATABASE_URL": SETTINGS.database_url, "LLM_PROVIDER": "anthropic",
+                             "ANTHROPIC_API_KEY": "sk-test"})
+    assert health.check_extraction_services(ollama_settings, need_claude=False) == []
+    assert health.check_extraction_services(no_key, need_claude=False) == []
+    assert "LLM_PROVIDER=anthropic" in health.check_extraction_services(ollama_settings, need_claude=True)[0]
+    assert "ANTHROPIC_API_KEY is not set" in health.check_extraction_services(no_key, need_claude=True)[0]
+    assert health.check_extraction_services(with_key, need_claude=True) == []
