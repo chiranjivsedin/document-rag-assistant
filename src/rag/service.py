@@ -25,7 +25,14 @@ from rag.generation.llm import Answer, answer
 from rag.dms.tags import TagCategory, version_sort_key
 from rag.generation.prompts import NO_ANSWER
 from rag.ingestion.pipeline import IngestReport, ingest
-from rag.providers import get_chat_model, get_embeddings, get_keyword_search, get_vector_store
+from rag.providers import (
+    COMPARISON_MAX_RETRIES,
+    COMPARISON_TIMEOUT_SECONDS,
+    get_chat_model,
+    get_embeddings,
+    get_keyword_search,
+    get_vector_store,
+)
 from rag.retrieval.search import DEFAULT_K, Hybrid, KeywordSearch, Preference, retrieve
 
 
@@ -43,15 +50,22 @@ class Services:
     store: VectorStore
     chat_model: BaseChatModel | None  # None when built only for ingesting
     keyword_search: KeywordSearch | None = None  # None = vector search only (HYBRID_SEARCH off)
+    # Claude for version comparison answers: a longer timeout and fewer retries than chat_model. None without
+    # Claude (the items are then listed without a model) or when built only for ingesting.
+    comparison_model: BaseChatModel | None = None
 
 
 def build_services(settings: Settings, with_chat_model: bool = True) -> Services:
-    """Connect to the vector store (creating its table on first use) and set up the chat model and, with
-    HYBRID_SEARCH, the keyword search."""
+    """Connect to the vector store (creating its table on first use) and set up the chat model (with Claude, also
+    the comparison model) and, with HYBRID_SEARCH, the keyword search."""
     store = get_vector_store(settings, get_embeddings(settings))
     chat_model = get_chat_model(settings) if with_chat_model else None
+    comparison_model = None
+    if with_chat_model and settings.llm_provider == "anthropic":
+        comparison_model = get_chat_model(settings, timeout_seconds=COMPARISON_TIMEOUT_SECONDS,
+                                          max_retries=COMPARISON_MAX_RETRIES)
     return Services(settings=settings, store=store, chat_model=chat_model,
-                    keyword_search=get_keyword_search(settings))
+                    keyword_search=get_keyword_search(settings), comparison_model=comparison_model)
 
 
 def run_ingest(services: Services, documents_dir: Path) -> IngestReport:
@@ -193,5 +207,7 @@ def compare(services: Services, store: ChangeStore, query: ComparisonQuery, prod
         return write_answer(query, [], platform_diff([], []), coverage, None), coverage
     items = select_items(store.changes(product), query.low, query.high)
     platforms = platform_diff(store.platforms(product, query.low), store.platforms(product, query.high))
-    chat_model = services.chat_model if services.settings.llm_provider == "anthropic" else None
+    chat_model = None
+    if services.settings.llm_provider == "anthropic":
+        chat_model = services.comparison_model or services.chat_model
     return write_answer(query, items, platforms, coverage, chat_model), coverage

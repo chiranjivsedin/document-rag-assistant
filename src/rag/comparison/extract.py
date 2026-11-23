@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from rag.claude import JsonReply
 from rag.comparison.model import (
     AREAS,
     CS_DOC_TYPE,
@@ -38,7 +39,7 @@ _FALLBACK_PRICE = max(PRICES.values())
 
 
 class Extractor(Protocol):
-    def extract(self, system: str, user: str, schema: dict) -> dict: ...
+    def extract(self, system: str, user: str, schema: dict) -> JsonReply: ...
 
 
 def _object(properties: dict) -> dict:
@@ -294,7 +295,7 @@ def prepare_file(file: PendingFile, documents_dir: Path, store: ChangeStore, ext
         platforms: list[PlatformRow] = []
         dropped = 0
         for batch in page_batches(pages):
-            data = extractor.extract(SYSTEM_PROMPT, _user_message(file, batch), SCHEMA)
+            data = extractor.extract(SYSTEM_PROMPT, _user_message(file, batch), SCHEMA).data
             batch_changes, batch_platforms, batch_dropped = parse_batch(data, file, dict(batch), known_versions)
             changes += batch_changes
             platforms += batch_platforms

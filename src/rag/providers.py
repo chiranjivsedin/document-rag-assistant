@@ -32,7 +32,10 @@ METADATA_COLUMNS = {
 }
 
 
-def get_chat_model(settings: Settings) -> BaseChatModel:
+def get_chat_model(settings: Settings, timeout_seconds: float | None = None,
+                   max_retries: int | None = None) -> BaseChatModel:
+    """The chat model. For Claude, `timeout_seconds` and `max_retries` replace the client's defaults
+    (CLAUDE_TIMEOUT_SECONDS, CLAUDE_MAX_RETRIES), e.g. for the version comparison's longer answers."""
     if settings.llm_provider == "ollama":
         from langchain_ollama import ChatOllama
 
@@ -44,16 +47,26 @@ def get_chat_model(settings: Settings) -> BaseChatModel:
 
         from rag.claude import ClaudeChatModel
 
-        # The SDK retries connection errors, 429 and 5xx itself (twice, with backoff).
-        client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=CLAUDE_TIMEOUT_SECONDS)
+        # The SDK retries connection errors, timeouts, 429 and 5xx itself (max_retries times, with backoff).
+        client = anthropic.Anthropic(
+            api_key=settings.anthropic_api_key,
+            timeout=CLAUDE_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds,
+            max_retries=CLAUDE_MAX_RETRIES if max_retries is None else max_retries)
         return ClaudeChatModel(model=settings.llm_model, effort=settings.claude_effort, client=client)
     raise ValueError(f"Unsupported LLM provider: {settings.llm_provider!r}")
 
 
 # An answer normally takes seconds; this only stops a stuck call from holding a request for the SDK's 10 minutes.
 CLAUDE_TIMEOUT_SECONDS = 120
-# One extraction batch can fill the whole MAX_TOKENS output (thinking plus a long JSON list), which takes minutes.
+CLAUDE_MAX_RETRIES = 2  # the SDK's default
+# A version comparison's answer summarises up to hundreds of items and can take minutes; a retry repeats all of
+# that, so only one.
+COMPARISON_TIMEOUT_SECONDS = 600
+COMPARISON_MAX_RETRIES = 1
+# One streamed extraction batch can write a long JSON list after its thinking, which takes minutes. Every retry is
+# paid again, so only one.
 EXTRACTION_TIMEOUT_SECONDS = 600
+EXTRACTION_MAX_RETRIES = 1
 
 
 def get_extractor(settings: Settings) -> "Extractor":
@@ -64,7 +77,8 @@ def get_extractor(settings: Settings) -> "Extractor":
 
     from rag.claude import ClaudeJsonExtractor
 
-    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=EXTRACTION_TIMEOUT_SECONDS)
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=EXTRACTION_TIMEOUT_SECONDS,
+                                 max_retries=EXTRACTION_MAX_RETRIES)
     return ClaudeJsonExtractor(client, settings.extraction_model, settings.claude_effort)
 
 
@@ -106,7 +120,8 @@ def get_keyword_search(settings: Settings) -> KeywordSearch | None:
 
 def unavailable_errors() -> tuple[type[Exception], ...]:
     """Exceptions meaning Ollama, the Claude API or the database couldn't be reached (refused, timed out,
-    dropped)."""
+    dropped). anthropic.APITimeoutError is a subclass of the connection error listed here, but means Claude was
+    reached and took too long: it is also in model_errors() and timeout_errors(), so check those first."""
     import psycopg
     from sqlalchemy.exc import InterfaceError, OperationalError
 
@@ -129,8 +144,23 @@ def model_errors() -> tuple[type[Exception], ...]:
     errors: tuple[type[Exception], ...] = (ResponseError, httpx.HTTPError, ClaudeIncomplete)
     anthropic = _anthropic()
     if anthropic is not None:
-        errors += (anthropic.APIStatusError,)
+        errors += (anthropic.APIStatusError, anthropic.APITimeoutError)
     return errors
+
+
+def timeout_errors() -> tuple[type[Exception], ...]:
+    """Exceptions meaning Claude was reached but didn't answer in time (a failed model call, not an outage)."""
+    anthropic = _anthropic()
+    return (anthropic.APITimeoutError,) if anthropic is not None else ()
+
+
+def run_stopping_errors() -> tuple[type[Exception], ...]:
+    """Besides unavailable_errors(): errors that will repeat for every request of a run, so a batch job (preparing
+    comparisons) stops instead of paying for more calls: a rejected or unauthorised API key."""
+    anthropic = _anthropic()
+    if anthropic is None:
+        return ()
+    return (anthropic.AuthenticationError, anthropic.PermissionDeniedError)
 
 
 def _anthropic():

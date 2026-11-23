@@ -60,6 +60,28 @@ def test_build_services_for_ingest_skips_the_chat_model(monkeypatch):
     assert build_services(SETTINGS, with_chat_model=False).chat_model is None
 
 
+def test_build_services_for_claude_adds_a_patient_comparison_model(monkeypatch):
+    monkeypatch.setattr(service, "get_embeddings", lambda settings: "embeddings")
+    monkeypatch.setattr(service, "get_vector_store", lambda settings, embeddings: "store")
+    monkeypatch.setattr(service, "get_keyword_search", lambda settings: None)
+    built_with = []
+
+    def fake_chat_model(settings, **options):
+        built_with.append(options)
+        return f"chat model {options}"
+
+    monkeypatch.setattr(service, "get_chat_model", fake_chat_model)
+    claude = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                           "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"})
+    built = build_services(claude)
+    assert built_with == [{}, {"timeout_seconds": 600, "max_retries": 1}]
+    assert built.comparison_model == "chat model {'timeout_seconds': 600, 'max_retries': 1}"
+    built_with.clear()
+    assert build_services(SETTINGS).comparison_model is None  # Ollama: comparisons are listed without a model
+    assert build_services(claude, with_chat_model=False).comparison_model is None
+    assert built_with == [{}]
+
+
 def test_run_ingest_compares_against_what_is_already_indexed(tmp_path, monkeypatch):
     (tmp_path / "acme" / "1.0" / "release-notes").mkdir(parents=True)
     (tmp_path / "acme" / "1.0" / "release-notes" / "notes.md").write_text("Feature X is new.", encoding="utf-8")
@@ -353,8 +375,8 @@ def test_compare_writes_with_the_model_for_anthropic():
 
     settings = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
                              "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"})
-    services = Services(settings=settings, store=FakeStore(),
-                        chat_model=FakeListChatModel(responses=["Facets were added [2]."]))
+    services = Services(settings=settings, store=FakeStore(), chat_model=_RaisingModel(responses=["x"]),
+                        comparison_model=FakeListChatModel(responses=["Facets were added [2]."]))
     query = ComparisonQuery(low="16.2", high="24.4", topic="", only=None)
     result, _ = service.compare(services, _comparison_store(), query, "content-management",
                                 ["16.2", "22.4", "24.4"], present_notes={"22.4", "24.4"}, pending_versions=set())

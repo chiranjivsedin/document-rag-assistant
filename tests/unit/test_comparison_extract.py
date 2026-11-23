@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from langchain_core.documents import Document
 
-from rag.claude import ClaudeIncomplete
+from rag.claude import ClaudeIncomplete, JsonReply
 from rag.comparison import extract
 from rag.comparison.extract import (
     SCHEMA,
@@ -60,8 +60,8 @@ class FakeExtractor:
         for number, _ in pages:
             if number in self.fail and self.fail[number][0] in user:
                 raise self.fail[number][1]
-        return {"changes": [change(page=n, quote=text, subject=f"Feature on page {n}") for n, text in pages],
-                "platforms": []}
+        return JsonReply({"changes": [change(page=n, quote=text, subject=f"Feature on page {n}")
+                                      for n, text in pages], "platforms": []}, 0, 0)
 
 
 def change(**overrides):

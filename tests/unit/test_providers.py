@@ -88,7 +88,9 @@ def test_claude_errors_map_to_unavailable_and_model_failed():
 
     request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
     assert isinstance(anthropic.APIConnectionError(request=request), unavailable_errors())
-    assert isinstance(anthropic.APITimeoutError(request=request), unavailable_errors())
+    assert not isinstance(anthropic.APIConnectionError(request=request), model_errors())
+    # a timeout means Claude was reached but took too long: a failed model call, not an outage
+    assert isinstance(anthropic.APITimeoutError(request=request), model_errors())
     too_many = anthropic.RateLimitError("slow down", response=httpx2.Response(429, request=request), body=None)
     bad_key = anthropic.AuthenticationError("bad key", response=httpx2.Response(401, request=request), body=None)
     for error in (too_many, bad_key, ClaudeIncomplete("declined")):
@@ -145,3 +147,28 @@ def test_get_extractor_needs_anthropic():
     assert isinstance(extractor, ClaudeJsonExtractor)
     assert (extractor.model, extractor.effort) == ("claude-sonnet-5-5", "high")
     assert extractor.client.api_key == "sk-ant-test"
+
+
+def test_claude_clients_timeouts_and_retries():
+    from rag.providers import CLAUDE_TIMEOUT_SECONDS, EXTRACTION_TIMEOUT_SECONDS, get_extractor
+
+    settings = get_settings({"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-test"})
+    chat = get_chat_model(settings)
+    assert (chat.client.timeout, chat.client.max_retries) == (CLAUDE_TIMEOUT_SECONDS, 2)  # chat unchanged
+    patient = get_chat_model(settings, timeout_seconds=600, max_retries=1)
+    assert (patient.client.timeout, patient.client.max_retries) == (600, 1)
+    extractor = get_extractor(settings)
+    assert (extractor.client.timeout, extractor.client.max_retries) == (EXTRACTION_TIMEOUT_SECONDS, 1)
+    assert EXTRACTION_TIMEOUT_SECONDS == 600
+
+
+def test_backend_failure_reports_a_claude_timeout_as_a_failed_model_call():
+    import anthropic
+    import httpx2
+
+    from rag.api.errors import CLAUDE_TOO_SLOW, UNAVAILABLE, backend_failure
+
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    assert backend_failure(anthropic.APITimeoutError(request=request)) == (502, CLAUDE_TOO_SLOW)
+    assert "too long" in CLAUDE_TOO_SLOW
+    assert backend_failure(anthropic.APIConnectionError(request=request)) == (503, UNAVAILABLE)
