@@ -90,6 +90,38 @@ def test_unknown_version_is_not_a_comparison():
     assert parse_comparison("16.3 vs 24.4", VERSIONS) is None
 
 
+def test_incidental_numbers_are_ignored():
+    for q in ["Difference between 16.2 and 24.4 on Office 2.0", "16.2 vs 24.4 with Java 17.1"]:
+        query = parse_comparison(q, VERSIONS)
+        assert (query.low, query.high) == ("16.2", "24.4")
+
+
+def test_since_needs_a_change_cue():
+    assert parse_comparison("What happens after 24.4 is installed?", VERSIONS) is None
+    assert parse_comparison("what changed after 24.4?", VERSIONS).low == "24.4"
+
+
+def test_bare_x_to_y_needs_a_change_cue():
+    assert parse_comparison("How do I install 24.4 to 16.2 server?", VERSIONS) is None
+    query = parse_comparison("what changed 16.2 to 24.4", VERSIONS)
+    assert (query.low, query.high) == ("16.2", "24.4")
+
+
+def test_stray_to_between_versions_is_not_a_comparison():
+    assert parse_comparison("move 16.2 data to the 24.4 server", VERSIONS) is None
+
+
+def test_other_shapes():
+    for q in ["compare 16.2 with 24.4", "24.4 compared to 16.2", "differences between v16.2 and v24.4"]:
+        query = parse_comparison(q, VERSIONS)
+        assert (query.low, query.high) == ("16.2", "24.4"), q
+
+
+def test_topic_drops_dangling_filler():
+    assert parse_comparison("What is new in 24.4 compared to 16.2", VERSIONS).topic == "What is new"
+    assert parse_comparison("CE 16.2 vs CE 24.4", VERSIONS).topic == "CE"
+
+
 def test_result_is_a_frozen_dataclass():
     query = parse_comparison("24.4 vs 16.2", VERSIONS)
     assert isinstance(query, ComparisonQuery)
