@@ -237,7 +237,7 @@ git commit -m "feat(comparison): change rows, update-to-version table and range 
   - `test_prepare_replaces_rows_and_skips_current_files`
   - `test_cut_off_batch_fails_file_and_keeps_old_rows` (Review Focus 3)
   - `test_prepare_deletes_rows_of_removed_files`
-  - `test_estimate_cost`: `estimate_cost(115_000, "claude-opus-5-5") == pytest.approx(0.43, abs=0.01)`
+  - `test_estimate_cost`: `estimate_cost(115_000, "claude-opus-5-5") == pytest.approx(0.40, abs=0.01)  # 28,750 in × $4/M + 14,375 out × $20/M`
 
   Use a fake in-memory `ChangeStore` stand-in with the Task 2 method names.
 - [ ] **Step 2: Run to make sure they fail.** Run: `.venv/Scripts/python.exe -m pytest tests/unit/test_comparison_extract.py tests/unit/test_claude.py tests/unit/test_config.py tests/unit/test_providers.py -q -p no:warnings`. Expected: new tests FAIL.
@@ -364,7 +364,7 @@ git commit -m "feat(comparison): change rows, update-to-version table and range 
   - `@dataclass class Coverage: versions: list[str]; prepared: list[str]; missing_notes: list[str]; not_prepared: list[str]; pending: list[str]`
   - `NOTHING_PREPARED = "None of the release notes in this range have been prepared for comparison yet. An administrator can prepare them on the Documents screen."`
   - `def coverage_line(c: Coverage, low: str, high: str) -> str`, e.g. "Covers 22 releases after 16.2 up to 24.4; no release notes: 26.3; not prepared yet: 20.3"
-  - `def item_documents(items: list[Item]) -> list[Document]`: one `Document` per item: `page_content` = first citation's quote; metadata `source`, `product`, `version`, `doc_type`, `page` of the first citation
+  - `def item_documents(items: list[Item]) -> list[Document]`: one `Document` per item: `page_content` = first citation's quote; metadata `source`, `product`, `version`, `doc_type` (the third folder of `source`, e.g. `content-management/24.4/release-notes/x.pdf` → `release-notes`), `page` of the first citation
   - `def write_answer(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, coverage: Coverage, chat_model: BaseChatModel | None) -> Answer`:
     - with a model, a prompt as in the spec, section 4.6 (sections, a one-line summary per area plus the most significant items, a count per area, a follow-up hint, use only the given items, cite `[n]`), then tidy, then renumber; `Answer.sources` = the cited item documents in new order;
     - with `None` (Ollama), a plain rendering: `## Removed`, `## Deprecated`, `## Platform support`, `## New and changed: <area>` headings and `- <subject>: <summary> (<version>) [n]` lines, every item cited.
@@ -471,9 +471,9 @@ git commit -m "feat(comparison): change rows, update-to-version table and range 
   - `renders a plain one-paragraph answer unchanged` (Review Focus 5: same DOM text and citation buttons as before)
   - `shows "Compared 16.2 → 24.4 (22 releases)" in the scope line`
   - `hides distance when it is null`
-- [ ] **Step 2: Run to make sure they fail.** Run: `cd frontend && npm test -- --run`. Expected: the new tests FAIL.
+- [ ] **Step 2: Run to make sure they fail.** Run: `cd frontend && npm test`. Expected: the new tests FAIL.
 - [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** `cd frontend && npm run typecheck && npm test -- --run && npm run build`. Expected: all pass.
+- [ ] **Step 4: Run** `cd frontend && npm run typecheck && npm test && npm run build`. Expected: all pass.
 - [ ] **Step 5: Commit**: `feat(frontend): show comparison answers with headings, lists and scope`
 
 ---
@@ -501,7 +501,7 @@ git commit -m "feat(comparison): change rows, update-to-version table and range 
   - `shows the 409 message`
 - [ ] **Step 2: Run to make sure they fail.**
 - [ ] **Step 3: Implement.** Poll every 2 s while running, matching the Ingestion screen.
-- [ ] **Step 4: Run** `cd frontend && npm run typecheck && npm test -- --run && npm run build`. Expected: all pass.
+- [ ] **Step 4: Run** `cd frontend && npm run typecheck && npm test && npm run build`. Expected: all pass.
 - [ ] **Step 5: Commit**: `feat(frontend): Prepare-for-comparison banner on the Documents screen`
 
 ---
@@ -518,7 +518,7 @@ git commit -m "feat(comparison): change rows, update-to-version table and range 
 - [ ] **Step 2: Run everything.**
   - `.venv/Scripts/python.exe -m pytest -q -p no:warnings`
   - `.venv/Scripts/python.exe -m pytest -m integration -q -p no:warnings` (Docker and Ollama up)
-  - `cd frontend && npm run typecheck && npm test -- --run && npm run build`
+  - `cd frontend && npm run typecheck && npm test && npm run build`
 
   Expected: all pass. Report the counts.
 - [ ] **Step 3: Check the diff for secrets and client text.** Run `git diff integration --stat`, then grep the diff for `ADMIN_KEY=`, `sk-ant`, VM host names, and any sentence copied from a release note. Expected: none.
