@@ -138,3 +138,42 @@ def test_no_items_lists_platforms_without_calling_the_model():
     result = write_answer(QUERY, [], PLATFORMS, COVERAGE, RaisingModel(responses=["x"]))
     assert NO_CHANGES in result.text and "## Platform support" in result.text
     assert result.sources == []
+
+
+def test_deprecation_before_the_range_keeps_its_version():
+    # a 23.4 note says "deprecated in 16.0, removed in 26.1": in 16.2 -> 24.4 it is a warning, deprecated in 16.0
+    old = item("deprecated", "23.4", "Old API", deprecated_in="16.0", removed_in="26.1", will_be="26.1")
+    plain = write_answer(QUERY, [old], PLATFORMS, COVERAGE, None).text
+    assert "- Old API: Old API summary. (16.0, before this range, will be removed in 26.1) [1]" in plain
+    model = RecordingModel(responses=["Old API [1]."], prompts=[])
+    write_answer(QUERY, [old], PLATFORMS, COVERAGE, model)
+    assert "[1] Old API (deprecated in 16.0 (before this range); will be removed in 26.1)" in model.prompts[0]
+
+
+def test_no_release_notes_in_range_gives_its_own_reply():
+    from rag.comparison.answer import NO_NOTES_IN_RANGE
+
+    expected = NO_NOTES_IN_RANGE.format(low="16.2", high="24.4")
+    none = Coverage(versions=["20.2", "24.4"], prepared=[], missing_notes=["20.2", "24.4"], not_prepared=[],
+                    pending=[])
+    empty = Coverage(versions=[], prepared=[], missing_notes=[], not_prepared=[], pending=[])
+    for coverage in (none, empty):
+        result = write_answer(QUERY, [], PLATFORMS, coverage, RaisingModel(responses=["x"]))
+        assert result.text == expected and result.sources == []
+    assert expected == "There are no release notes in the library for the releases after 16.2 up to 24.4."
+
+
+def test_prompt_asks_to_keep_the_whole_platform_notice():
+    missing = PlatformDiff(dropped={}, added={"database": ["SQL Server 2022"]}, low_available=False,
+                           high_available=True, as_of_note="16.2 platform list as of the last update (16.7)")
+    model = RecordingModel(responses=["Fine [1]."], prompts=[])
+    write_answer(QUERY, ITEMS, missing, COVERAGE, model)
+    notice = (PLATFORM_CAVEAT + " 16.2 platform list as of the last update (16.7).\n"
+              "No platform list for 16.2 is available, so what is no longer supported can't be listed.")
+    assert "include these lines as written:\n" + notice + "\n" in model.prompts[0]
+
+
+def test_follow_up_hint_names_the_first_area_with_new_items():
+    model = RecordingModel(responses=["Fine [1]."], prompts=[])
+    write_answer(QUERY, [ITEMS[3]], PLATFORMS, COVERAGE, model)
+    assert "Ask e.g. 'Search changes between 16.2 and 24.4'" in model.prompts[0]

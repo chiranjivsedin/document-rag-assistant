@@ -18,6 +18,7 @@ from rag.dms.tags import version_sort_key
 from rag.generation.citations import has_no_words, renumber_citations, tidy_citations
 from rag.generation.llm import Answer
 
+NO_NOTES_IN_RANGE = "There are no release notes in the library for the releases after {low} up to {high}."
 NOTHING_PREPARED = ("None of the release notes in this range have been prepared for comparison yet. "
                     "An administrator can prepare them on the Documents screen.")
 PLATFORM_CAVEAT = ("From the release notes' support matrices; check OpenText's Compatibility Matrix before "
@@ -66,10 +67,12 @@ def item_documents(items: list[Item]) -> list[Document]:
 
 def write_answer(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, coverage: Coverage,
                  chat_model: BaseChatModel | None) -> Answer:
-    """The answer, opening with the coverage line. Nothing prepared in the range gives the fixed NOTHING_PREPARED
-    reply; without a model, or with no items to summarise, the items are listed plainly, each cited."""
+    """The answer, opening with the coverage line. With nothing prepared in the range the reply is fixed, without a
+    model call: NO_NOTES_IN_RANGE when the range has no release note at all (or no release), else NOTHING_PREPARED.
+    Without a model, or with no items to summarise, the items are listed plainly, each cited."""
     if not coverage.prepared:
-        return Answer(text=NOTHING_PREPARED, sources=[], retrieved=[])
+        text = NOTHING_PREPARED if coverage.not_prepared else NO_NOTES_IN_RANGE.format(low=query.low, high=query.high)
+        return Answer(text=text, sources=[], retrieved=[])
     items = _ordered([i for i in items if _wanted(i, query.only)])
     docs = item_documents(items)
     opening = coverage_line(coverage, query.low, query.high)
@@ -91,11 +94,25 @@ def removal_version(item: Item, low: str, high: str) -> str:
 
 
 def deprecation_version(item: Item, low: str, high: str) -> str:
-    """The version an item was deprecated in: deprecated_in, or the note version of a deprecation notice, the
-    earliest inside the range (falling back to the earliest note version in range, then the first)."""
-    named = [c.deprecated_in or (c.version if c.kind == "deprecated" else None) for c in item.citations]
-    return (_first_in_range(named, low, high) or _first_in_range(item.versions, low, high)
-            or item.versions[0])
+    """The version an item was deprecated in: the earliest deprecated_in, or note version of a deprecation notice,
+    even when it is before the range (a notice deprecated in 16.0 that is only removed after the range is still
+    listed for an upgrade from 16.2). Only when no citation names one: the earliest note version in range, then the
+    first."""
+    named = [v for v in (c.deprecated_in or (c.version if c.kind == "deprecated" else None) for c in item.citations)
+             if v]
+    if named:
+        return min(named, key=version_sort_key)
+    return _first_in_range(item.versions, low, high) or item.versions[0]
+
+
+def _deprecation_label(item: Item, low: str, high: str) -> tuple[str, str]:
+    """(version, where): where is "before this range", "after this range" or ""."""
+    version = deprecation_version(item, low, high)
+    if version_sort_key(version) <= version_sort_key(low):
+        return version, "before this range"
+    if version_sort_key(version) > version_sort_key(high):
+        return version, "after this range"
+    return version, ""
 
 
 def _first_in_range(versions: list[str | None], low: str, high: str) -> str | None:
@@ -129,7 +146,8 @@ def _plain_line(number: int, item: Item, low: str, high: str) -> str:
     if item.status == "removed":
         label = removal_version(item, low, high)
     elif item.status == "deprecated":
-        label = deprecation_version(item, low, high)
+        version, where = _deprecation_label(item, low, high)
+        label = version + (f", {where}" if where else "")
         if item.will_be_removed_in:
             label += f", will be removed in {item.will_be_removed_in}"
     else:
@@ -141,7 +159,8 @@ def _prompt_line(number: int, item: Item, low: str, high: str) -> str:
     if item.status == "removed":
         when = f"removed in {removal_version(item, low, high)}"
     elif item.status == "deprecated":
-        when = f"deprecated in {deprecation_version(item, low, high)}"
+        version, where = _deprecation_label(item, low, high)
+        when = f"deprecated in {version}" + (f" ({where})" if where else "")
         if item.will_be_removed_in:
             when += f"; will be removed in {item.will_be_removed_in}"
     else:
@@ -178,8 +197,7 @@ def _sections(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff
 def platform_lines(platforms: PlatformDiff, low: str, high: str, only: str | None = None) -> list[str]:
     """The platform support section's lines: the caveat, then what is no longer and newly supported (only the
     former when the question asks only about removals), or which end has no platform list."""
-    caveat = PLATFORM_CAVEAT + (f" {platforms.as_of_note}." if platforms.as_of_note else "")
-    out = [caveat]
+    out = platform_notice(platforms, low, high)
 
     def listing(title: str, groups: dict[str, list[str]], key_only: bool = False) -> None:
         groups = {c: names for c, names in groups.items()
@@ -189,13 +207,11 @@ def platform_lines(platforms: PlatformDiff, low: str, high: str, only: str | Non
             out.extend(f"- {category}: {', '.join(names)}" for category, names in groups.items())
 
     if not platforms.low_available and not platforms.high_available:
-        out.append(f"No platform lists are available for {low} or {high}.")
+        pass  # platform_notice() says so
     elif not platforms.low_available:
-        out.append(f"No platform list for {low} is available, so what is no longer supported can't be listed.")
         if only != "removed":
             listing(f"{high} supports (main categories):", platforms.added, key_only=True)
     elif not platforms.high_available:
-        out.append(f"No platform list for {high} is available, so what is no longer supported can't be listed.")
         listing(f"{low} supported (main categories):", platforms.dropped, key_only=True)
     else:
         listing(f"No longer supported in {high} (supported in {low}):", platforms.dropped)
@@ -203,6 +219,19 @@ def platform_lines(platforms: PlatformDiff, low: str, high: str, only: str | Non
             listing(f"Newly supported in {high}:", platforms.added)
         if not platforms.dropped and (only == "removed" or not platforms.added):
             out.append(f"No differences found between the {low} and {high} platform lists.")
+    return out
+
+
+def platform_notice(platforms: PlatformDiff, low: str, high: str) -> list[str]:
+    """The lines the platform section always carries: the caveat (with the "as of" note) and, when an end has no
+    platform list, a sentence saying so. The model is told to include them as written."""
+    out = [PLATFORM_CAVEAT + (f" {platforms.as_of_note}." if platforms.as_of_note else "")]
+    if not platforms.low_available and not platforms.high_available:
+        out.append(f"No platform lists are available for {low} or {high}.")
+    elif not platforms.low_available:
+        out.append(f"No platform list for {low} is available, so what is no longer supported can't be listed.")
+    elif not platforms.high_available:
+        out.append(f"No platform list for {high} is available, so what is no longer supported can't be listed.")
     return out
 
 
@@ -218,9 +247,8 @@ COMPARISON_PROMPT = ChatPromptTemplate.from_messages([
         "Platform support, then one New and changed section per area.\n"
         "- Removed and Deprecated: give every item with the version it applies to; for a deprecated item, say when "
         "it will be removed if that is given.\n"
-        "- Platform support: summarise what is no longer and what is newly supported, and say when a release has "
-        "no platform list. Include this line as written: {caveat} Platform entries have no numbers: don't cite "
-        "them.\n"
+        "- Platform support: summarise what is no longer and what is newly supported, and include these lines as "
+        "written:\n{caveat}\nPlatform entries have no numbers: don't cite them.\n"
         "- New and changed: for each area, say how many items it has, give a one-line summary, then the most "
         "significant items.\n"
         '- End each statement about an item with its number, e.g. "Tempo Box integration was removed in 22.4 [3]." '
@@ -251,11 +279,16 @@ def _focus(query: ComparisonQuery) -> str:
 
 def _inputs(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, opening: str) -> dict:
     return {
-        "caveat": PLATFORM_CAVEAT,
-        "hint": f"Smart View changes between {query.low} and {query.high}",
+        "caveat": "\n".join(platform_notice(platforms, query.low, query.high)),
+        "hint": f"{_hint_area(items)} changes between {query.low} and {query.high}",
         "low": query.low,
         "high": query.high,
         "coverage": opening,
         "focus": _focus(query),
         "items": "\n".join(_sections(query, items, platforms, _prompt_line, counts=True)).rstrip(),
     }
+
+
+def _hint_area(items: list[Item]) -> str:
+    """The area named in the follow-up hint: the first one with new or changed items, else Smart View."""
+    return next((i.area for i in items if i.status in _CHANGE_STATUSES), "Smart View")
