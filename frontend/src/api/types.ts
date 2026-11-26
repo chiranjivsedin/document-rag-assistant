@@ -62,6 +62,7 @@ export interface ChatResponse {
   no_answer: boolean; // true when the documents don't contain the answer; sources is then empty
   sources: ChatSource[];
   model: string;
+  model_used?: boolean; // false when no model wrote the answer (a comparison listed from its prepared changes)
   elapsed_ms: number;
   comparison?: ComparisonScope | null; // set when the question was answered as a version comparison
 }

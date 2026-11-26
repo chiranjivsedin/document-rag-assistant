@@ -72,7 +72,7 @@ def write_answer(query: ComparisonQuery, items: list[Item], platforms: PlatformD
     Without a model, or with no items to summarise, the items are listed plainly, each cited."""
     if not coverage.prepared:
         text = NOTHING_PREPARED if coverage.not_prepared else NO_NOTES_IN_RANGE.format(low=query.low, high=query.high)
-        return Answer(text=text, sources=[], retrieved=[])
+        return Answer(text=text, sources=[], retrieved=[], model_used=False)
     items = _ordered([i for i in items if _wanted(i, query.only)])
     docs = item_documents(items)
     opening = coverage_line(coverage, query.low, query.high)
@@ -83,7 +83,7 @@ def write_answer(query: ComparisonQuery, items: list[Item], platforms: PlatformD
             text, order = renumber_citations(text)
             return Answer(text=f"{opening}\n\n{text}", sources=[docs[n - 1] for n in order], retrieved=docs)
     text = "\n".join([opening, "", *_sections(query, items, platforms, _plain_line, counts=False)]).rstrip()
-    return Answer(text=text, sources=docs, retrieved=docs)
+    return Answer(text=text, sources=docs, retrieved=docs, model_used=False)
 
 
 def removal_version(item: Item, low: str, high: str) -> str:

@@ -205,6 +205,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             no_answer=no_answer,
             sources=[_source(number, doc) for number, doc in enumerate(result.sources, 1)],
             model=settings.llm_model,
+            model_used=result.model_used,
             elapsed_ms=elapsed,
             comparison=info,
         )

@@ -61,6 +61,7 @@ def test_nothing_prepared_gives_fixed_reply_without_model():
     result = write_answer(QUERY, [], PLATFORMS, nothing, RaisingModel(responses=["x"]))
     assert result.text == NOTHING_PREPARED
     assert result.sources == [] and result.retrieved == []
+    assert result.model_used is False
 
 
 def test_moved_or_dropped_removal_dates_are_said_plainly():
@@ -75,6 +76,12 @@ def test_moved_or_dropped_removal_dates_are_said_plainly():
     write_answer(QUERY, [moved, dropped], PLATFORMS, COVERAGE, model)
     assert "will be removed in 26.1 (earlier notes said 25.2)" in model.prompts[0]
     assert "removal date no longer stated (earlier notes said 25.4, 26.1)" in model.prompts[0]
+
+
+def test_a_citation_only_reply_falls_back_to_the_list_not_written_by_the_model():
+    result = write_answer(QUERY, ITEMS, PLATFORMS, COVERAGE, FakeListChatModel(responses=["[1] [2]"]))
+    assert "- Tempo Box integration: Tempo Box integration summary. (22.4) [1]" in result.text
+    assert result.model_used is False
 
 
 def test_item_documents_take_the_first_citation():
@@ -100,6 +107,7 @@ def test_plain_rendering_without_model_cites_every_item():
     assert "SQL Server 2016" in text and "SQL Server 2022" in text
     assert [d.metadata["version"] for d in result.sources] == ["23.4", "24.2", "21.4", "24.4"]
     assert result.retrieved == result.sources
+    assert result.model_used is False  # listed, not written by a model
 
 
 def test_plain_rendering_only_removed_keeps_removal_sections():
@@ -128,6 +136,7 @@ def test_model_answer_sources_are_cited_items_renumbered():
     # within an area, so [5] is "Search filters" (24.4), after "Extra" (22.4)
     assert [d.metadata["version"] for d in result.sources] == ["24.4", "24.2"]
     assert len(result.retrieved) == 5
+    assert result.model_used is True
 
 
 def test_prompt_contains_items_coverage_and_only_filter():

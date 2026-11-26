@@ -24,9 +24,13 @@ interface Props {
   canRetry: boolean;
 }
 
-/** The search scope a question was asked with, as chips, with the master lists' labels. */
-function scopeChips(request: ChatRequest, categories: TagCategory[]): string[] {
+/** The search scope a question was asked with, as chips, with the master lists' labels. A version comparison uses
+ * only the product filter and reads the prepared release-note changes, so it shows just those. */
+function scopeChips(request: ChatRequest, categories: TagCategory[], comparison: boolean): string[] {
   const label = (key: string, code: string) => labelFor(categories, key, code);
+  if (comparison) {
+    return [...(request.product ? [`product ${label("product", request.product)}`] : []), "release notes"];
+  }
   const chips = [
     request.product && `product ${label("product", request.product)}`,
     request.version && `version ${label("version", request.version)}`,
@@ -46,6 +50,7 @@ export function turnElementId(id: number): string {
 
 /** One question and what came back for it: waiting, an answer with sources, an error, or cancelled. */
 export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }: Props) {
+  const comparison = turn.status === "answered" && Boolean(turn.response.comparison);
   const retry = (
     <button type="button" className="button button-ghost" onClick={() => onRetry(turn.request)} disabled={!canRetry}>
       <RetryIcon />
@@ -58,7 +63,7 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
       <header className="turn-head">
         <h2 className="turn-question">{turn.request.question}</h2>
         <ul className="scope" aria-label="Search scope">
-          {scopeChips(turn.request, categories).map((chip) => (
+          {scopeChips(turn.request, categories, comparison).map((chip) => (
             <li key={chip} className="tag">
               {chip}
             </li>
@@ -155,7 +160,10 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
   }, [revealRequest, selected, turnId]);
 
   const seconds = (response.elapsed_ms / 1000).toFixed(1);
-  const meta = `Answered by ${response.model} in ${seconds} s`;
+  const meta =
+    response.model_used === false
+      ? `From the prepared release-note changes (no model call) in ${seconds} s`
+      : `Answered by ${response.model} in ${seconds} s`;
 
   if (response.no_answer) {
     return (

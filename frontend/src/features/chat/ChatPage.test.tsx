@@ -545,6 +545,23 @@ describe("ChatPage: filters from the master lists", () => {
     expect(screen.getByText("Overall note.")).toBeTruthy();
   });
 
+  it("shows only what a comparison used: the release notes, no top-k chip", async () => {
+    answer(COMPARISON);
+    render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText(/Compared 16.2/);
+    expect(scopeChips()).toEqual(["release notes"]);
+    expect(screen.getByText("Answered by gemma3:4b in 18.4 s")).toBeTruthy(); // written by the model
+  });
+
+  it("says no model was called when the comparison was listed from the prepared changes", async () => {
+    answer({ ...COMPARISON, model_used: false, elapsed_ms: 1000 });
+    render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText("From the prepared release-note changes (no model call) in 1.0 s");
+    expect(screen.queryByText(/Answered by/)).toBeNull();
+  });
+
   it("hides distance when it is null", async () => {
     answer(COMPARISON);
     render(<ChatPage />, { wrapper });

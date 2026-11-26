@@ -20,6 +20,8 @@ class Answer:
     # Every passage given to the model, also when `sources` is emptied for an "I don't know" reply (service.ask);
     # kept for the question log (rag.question_log), never shown to users.
     retrieved: list[Document] = field(default_factory=list)
+    # False when no model wrote the text: a version comparison listed from its prepared changes, or its fixed reply.
+    model_used: bool = True
 
 
 def answer_chain(chat_model: BaseChatModel) -> Runnable:

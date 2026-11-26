@@ -69,6 +69,9 @@ class ChatResponse(BaseModel):
     no_answer: bool = Field(description="True when the documents don't contain the answer")
     sources: list[ChatSource]  # empty when no_answer is true
     model: str
+    model_used: bool = Field(
+        default=True, description="False when no model wrote the answer: a version comparison listed from its "
+                                  "prepared changes (LLM_PROVIDER=ollama), or its fixed 'not prepared' reply")
     elapsed_ms: int
     comparison: ComparisonInfo | None = Field(
         default=None, description="Set when the question compared two versions (answered from the release notes' "

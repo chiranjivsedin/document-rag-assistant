@@ -165,6 +165,7 @@ def test_chat_returns_answer_and_numbered_sources(checks):
     assert body["answer"] == "Classic Desktop is deprecated [1]."
     assert body["no_answer"] is False
     assert body["model"] == "gemma3:4b"
+    assert body["model_used"] is True
     assert isinstance(body["elapsed_ms"], int) and body["elapsed_ms"] >= 0
     assert body["sources"] == [
         {"number": 1, "source": "acme/1.0/deprecated-features/list.pdf", "product": "acme", "version": "1.0",
@@ -809,6 +810,7 @@ def test_chat_comparison_returns_comparison_and_cited_sources(checks, tmp_path, 
          "page": 4, "distance": None, "excerpt": "Search results can be narrowed with facets."},
     ]
     assert "[1]" in body["answer"] and "[2]" in body["answer"]
+    assert body["model_used"] is False  # with Ollama the changes are listed, not written by the model
     assert store.searches == []  # no passage search
     assert ("changes", CM) in changes.asked  # product filter not given: content-management
 
@@ -831,6 +833,7 @@ def test_chat_comparison_honours_the_product_filter(checks, tmp_path, fake_tags,
     assert ("prepared_versions", "acme") in changes.asked
     assert body["comparison"] == {"from": "22.4", "to": "24.4", "versions_covered": [], "versions_missing": RANGE}
     assert body["sources"] == []
+    assert body["model_used"] is False  # the fixed "nothing prepared" reply
 
 
 def test_chat_comparison_mentions_pending_reextraction(checks, tmp_path, fake_tags, fake_repository, fake_index):
