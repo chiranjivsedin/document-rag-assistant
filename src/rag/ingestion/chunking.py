@@ -21,10 +21,14 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 # or two-digit numbers, then a title that starts with a capital letter and is at most 120 characters. "1. Install"
 # (a numbered list item) doesn't match.
 HEADING = re.compile(r"(\d{1,2}(?:\.\d{1,2}){0,5})[ \t]+([A-Z][^\n]{0,119})")
-# Table-of-contents entries ("2.1 New features ........ 7"). A page with TOC_LINES of them is a table of contents,
-# and none of its lines is a heading (some entries there are cut short or wrapped and have no dots).
+# Table-of-contents entries ("2.1 New features ........ 7"). A page with TOC_LINES of them has no headings (some
+# entries there are cut short or wrapped and have no dots); if they are also at least half its lines, the page is a
+# table of contents and isn't chunked at all: a guide's contents pages name every topic it covers, so they matched
+# questions in place of the passages that answer them (the Smart View User Guide has 20 such pages).
 DOT_LEADER = re.compile(r"\.{4,}|(?:\. ){3,}")
 TOC_LINES = 3
+# A chapter of the OpenText guides starts with "Chapter 2" on a line of its own and its title on the next.
+CHAPTER = re.compile(r"Chapter[ \t]+(\d{1,2})")
 # How many chapters a multi-level heading may jump ahead of the previous heading (see is_heading()). In the 107
 # OpenText Content Server PDFs (release notes 16.0–26.4, installation/upgrade/administration guides), real headings
 # jump up to 3 (a guide's chapters without numbered sections, whose own "N Title" headings aren't recognised);
@@ -47,6 +51,9 @@ def split_documents(docs: list[Document], chunk_size: int, chunk_overlap: int) -
 
 
 def _split_file(pages: list[Document], splitter: RecursiveCharacterTextSplitter) -> list[Document]:
+    pages = [page for page in pages if not is_table_of_contents(page.page_content)]
+    if not pages:
+        return []
     # Pages are joined with a single line break, so a page break is no stronger a place to split than a line.
     page_starts, offset = [], 0
     for page in pages:
@@ -68,18 +75,32 @@ def _split_file(pages: list[Document], splitter: RecursiveCharacterTextSplitter)
     return chunks
 
 
+def is_table_of_contents(page: str) -> bool:
+    """Whether the page is a table of contents: at least TOC_LINES of its lines, and at least half, are entries
+    with dot leaders (the rest are wrapped entries, the title and the footer)."""
+    lines = [line for line in page.splitlines() if line.strip()]
+    entries = sum(bool(DOT_LEADER.search(line)) for line in lines)
+    return entries >= TOC_LINES and entries * 2 >= len(lines)
+
+
 def find_headings(pages: list[str]) -> list[tuple[int, tuple[int, ...], str]]:
-    """(offset, number parts, heading line) for each numbered heading in the pages joined by line breaks."""
+    """(offset, number parts, heading line) for each numbered heading in the pages joined by line breaks.
+
+    A "Chapter N" line followed by its title line counts as the heading "N Title" (see CHAPTER)."""
     headings: list[tuple[int, tuple[int, ...], str]] = []
     page_start = 0
     for page in pages:
         lines = list(re.finditer(r"[^\n]+", page))
         if sum(bool(DOT_LEADER.search(line.group())) for line in lines) < TOC_LINES:
-            for line in lines:
-                numbers = is_heading(line.group().strip(), headings[-1][1] if headings else None)
+            for index, line in enumerate(lines):
+                text = line.group().strip()
+                chapter = CHAPTER.fullmatch(text)
+                if chapter and index + 1 < len(lines):
+                    text = f"{chapter.group(1)} {lines[index + 1].group().strip()}"
+                numbers = is_heading(text, headings[-1][1] if headings else None)
                 if numbers:
                     indent = len(line.group()) - len(line.group().lstrip())
-                    headings.append((page_start + line.start() + indent, numbers, " ".join(line.group().split())))
+                    headings.append((page_start + line.start() + indent, numbers, " ".join(text.split())))
         page_start += len(page) + 1
     return headings
 

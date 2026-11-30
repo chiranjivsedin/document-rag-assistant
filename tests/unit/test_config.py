@@ -116,9 +116,10 @@ def test_reads_os_environment(monkeypatch):
 
 
 def test_preferred_doc_type_defaults_and_overrides():
+    # Off by default: with guides loaded, keeping places for release notes pushed the right guide passage out.
     s = get_settings({})
     preference = (s.preferred_doc_type, s.preferred_doc_type_slots, s.preferred_doc_type_max_gap)
-    assert preference == ("release-notes", 2, 0.15)
+    assert preference == (None, 2, 0.15)
     s = get_settings({"PREFERRED_DOC_TYPE": " notes ", "PREFERRED_DOC_TYPE_SLOTS": "1",
                       "PREFERRED_DOC_TYPE_MAX_GAP": "0.3"})
     assert (s.preferred_doc_type, s.preferred_doc_type_slots, s.preferred_doc_type_max_gap) == ("notes", 1, 0.3)
