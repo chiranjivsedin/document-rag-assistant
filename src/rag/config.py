@@ -7,7 +7,8 @@ from dataclasses import dataclass, field
 from dotenv import load_dotenv
 
 SUPPORTED_LLM_PROVIDERS = {"ollama", "anthropic"}
-SUPPORTED_EMBEDDING_PROVIDERS = {"ollama"}  # Anthropic offers no embeddings
+SUPPORTED_EMBEDDING_PROVIDERS = {"ollama", "voyage"}  # Anthropic offers no embeddings; Voyage AI is hosted
+DEFAULT_EMBEDDING_MODELS = {"ollama": "nomic-embed-text", "voyage": "voyage-4"}
 SUPPORTED_VECTOR_STORES = {"pgvector"}
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "anthropic": "claude-opus-5-5"}
@@ -47,6 +48,8 @@ class Settings:
     anthropic_api_key: str | None = field(default=None, repr=False)
     # The Claude model that extracts the change list from release notes (version comparison); needs the key above.
     extraction_model: str = "claude-opus-5-5"
+    # With EMBEDDING_PROVIDER=voyage: the Voyage AI API key. Kept out of repr().
+    voyage_api_key: str | None = field(default=None, repr=False)
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -56,11 +59,12 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         env = os.environ
 
     llm_provider = env.get("LLM_PROVIDER") or "ollama"
+    embedding_provider = env.get("EMBEDDING_PROVIDER") or "ollama"
     settings = Settings(
         llm_provider=llm_provider,
         llm_model=env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, ""),
-        embedding_provider=env.get("EMBEDDING_PROVIDER", "ollama"),
-        embedding_model=env.get("EMBEDDING_MODEL", "nomic-embed-text"),
+        embedding_provider=embedding_provider,
+        embedding_model=env.get("EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODELS.get(embedding_provider, ""),
         ollama_base_url=env.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
         ollama_keep_alive_minutes=_int(env, "OLLAMA_KEEP_ALIVE_MINUTES", 30),
         chunk_size=_int(env, "CHUNK_SIZE", 1000),
@@ -82,6 +86,7 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         claude_effort=(env.get("CLAUDE_EFFORT") or "medium").strip().lower(),
         anthropic_api_key=(env.get("ANTHROPIC_API_KEY") or "").strip() or None,
         extraction_model=(env.get("EXTRACTION_MODEL") or "").strip() or "claude-opus-5-5",
+        voyage_api_key=(env.get("VOYAGE_API_KEY") or "").strip() or None,
     )
     _validate(settings)
     return settings
@@ -131,6 +136,9 @@ def _validate(s: Settings) -> None:
     if s.llm_provider == "anthropic" and not s.llm_model.startswith("claude-"):
         raise ValueError(f"LLM_MODEL {s.llm_model!r} is not a Claude model; set e.g. LLM_MODEL=claude-opus-5-5, "
                          "or remove the line to use that default")
+    if s.embedding_provider == "voyage" and not s.embedding_model.startswith("voyage-"):
+        raise ValueError(f"EMBEDDING_MODEL {s.embedding_model!r} is not a Voyage model; set e.g. "
+                         "EMBEDDING_MODEL=voyage-4, or remove the line to use that default")
     if not s.extraction_model.startswith("claude-"):
         raise ValueError(f"EXTRACTION_MODEL {s.extraction_model!r} is not a Claude model; set e.g. "
                          "EXTRACTION_MODEL=claude-opus-5-5, or remove the line to use that default")

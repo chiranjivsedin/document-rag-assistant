@@ -23,6 +23,8 @@ def check_services(settings: Settings, need_chat_model: bool) -> list[str]:
     problems = _ollama_problems(settings.ollama_base_url, models) if models else []
     if need_chat_model and settings.llm_provider == "anthropic":
         problems += _claude_problems(settings)
+    if settings.embedding_provider == "voyage":
+        problems += _voyage_problems(settings)
     if settings.vector_store == "pgvector":
         problems += _database_problems(settings.database_url)
     return problems
@@ -56,6 +58,15 @@ def _claude_problems(settings: Settings) -> list[str]:
         return ["The anthropic package is not installed. Run: pip install -e \".[anthropic]\""]
     if not settings.anthropic_api_key:
         return ["ANTHROPIC_API_KEY is not set. Add your Claude API key to .env (LLM_PROVIDER is anthropic)."]
+    return []
+
+
+def _voyage_problems(settings: Settings) -> list[str]:
+    """As for Claude, no paid call: the SDK is installed and a key is set."""
+    if find_spec("voyageai") is None:
+        return ["The voyageai package is not installed. Run: pip install -e \".[voyage]\""]
+    if not settings.voyage_api_key:
+        return ["VOYAGE_API_KEY is not set. Add your Voyage AI key to .env (EMBEDDING_PROVIDER is voyage)."]
     return []
 
 

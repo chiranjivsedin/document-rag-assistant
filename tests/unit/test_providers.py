@@ -36,6 +36,15 @@ def test_keep_alive_minus_one_keeps_models_loaded_until_ollama_stops():
     assert get_embeddings(settings).keep_alive == -1
 
 
+def test_voyage_embeddings_use_settings():
+    from rag.voyage import VoyageEmbeddings
+
+    settings = get_settings({"EMBEDDING_PROVIDER": "voyage", "VOYAGE_API_KEY": "pa-test"})
+    embeddings = get_embeddings(settings)
+    assert isinstance(embeddings, VoyageEmbeddings)
+    assert embeddings.model == "voyage-4"
+
+
 def test_unknown_providers_are_rejected():
     settings = get_settings({})
     with pytest.raises(ValueError, match="Unsupported LLM provider"):

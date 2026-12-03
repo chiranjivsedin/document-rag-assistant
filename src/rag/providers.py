@@ -88,6 +88,10 @@ def get_embeddings(settings: Settings) -> Embeddings:
 
         return OllamaEmbeddings(model=settings.embedding_model, base_url=settings.ollama_base_url,
                                 keep_alive=_keep_alive_seconds(settings))
+    if settings.embedding_provider == "voyage":
+        from rag.voyage import voyage_embeddings
+
+        return voyage_embeddings(settings.voyage_api_key, settings.embedding_model)
     raise ValueError(f"Unsupported embedding provider: {settings.embedding_provider!r}")
 
 

@@ -134,3 +134,24 @@ def test_extraction_checks_claude_only_when_needed(monkeypatch):
     assert "LLM_PROVIDER=anthropic" in health.check_extraction_services(ollama_settings, need_claude=True)[0]
     assert "ANTHROPIC_API_KEY is not set" in health.check_extraction_services(no_key, need_claude=True)[0]
     assert health.check_extraction_services(with_key, need_claude=True) == []
+
+
+VOYAGE = {"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag", "EMBEDDING_PROVIDER": "voyage"}
+
+
+def test_voyage_embeddings_need_no_ollama_embedding_model_but_a_key(monkeypatch):
+    monkeypatch.setattr(health, "urlopen", ollama_with("gemma3:4b"))  # no nomic-embed-text
+    monkeypatch.setattr(health, "_database_problems", lambda url: [])
+    assert health.check_services(get_settings({**VOYAGE, "VOYAGE_API_KEY": "pa-x"}), need_chat_model=True) == []
+    assert health.check_services(get_settings(VOYAGE), need_chat_model=False) == [
+        "VOYAGE_API_KEY is not set. Add your Voyage AI key to .env (EMBEDDING_PROVIDER is voyage)."
+    ]
+
+
+def test_voyage_without_the_sdk_says_how_to_install_it(monkeypatch):
+    monkeypatch.setattr(health, "urlopen", ollama_with("gemma3:4b"))
+    monkeypatch.setattr(health, "_database_problems", lambda url: [])
+    monkeypatch.setattr(health, "find_spec", lambda name: None)
+    assert health.check_services(get_settings({**VOYAGE, "VOYAGE_API_KEY": "pa-x"}), need_chat_model=False) == [
+        "The voyageai package is not installed. Run: pip install -e \".[voyage]\""
+    ]

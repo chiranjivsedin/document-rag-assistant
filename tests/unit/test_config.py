@@ -192,3 +192,16 @@ def test_extraction_model_setting_and_validation():
     assert get_settings({"EXTRACTION_MODEL": ""}).extraction_model == "claude-opus-5-5"
     with pytest.raises(ValueError, match="EXTRACTION_MODEL"):
         get_settings({"EXTRACTION_MODEL": "gemma3:4b"})
+
+
+def test_voyage_embedding_settings():
+    s = get_settings({"EMBEDDING_PROVIDER": "voyage", "VOYAGE_API_KEY": " pa-secret "})
+    assert (s.embedding_provider, s.embedding_model, s.voyage_api_key) == ("voyage", "voyage-4", "pa-secret")
+    assert "pa-secret" not in repr(s)
+    assert get_settings({"EMBEDDING_PROVIDER": "voyage", "EMBEDDING_MODEL": "voyage-4-lite"}).embedding_model ==         "voyage-4-lite"
+    assert get_settings({}).embedding_model == "nomic-embed-text"  # the Ollama default is unchanged
+
+
+def test_a_voyage_provider_needs_a_voyage_model():
+    with pytest.raises(ValueError, match="EMBEDDING_MODEL 'nomic-embed-text' is not a Voyage model"):
+        get_settings({"EMBEDDING_PROVIDER": "voyage", "EMBEDDING_MODEL": "nomic-embed-text"})
