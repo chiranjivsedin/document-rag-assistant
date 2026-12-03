@@ -209,10 +209,17 @@ def stale_sources(documents_dir: Path, store: ChangeStore) -> list[str]:
     return sorted(set(store.prepared_files()) - on_disk)
 
 
+# Tokens per character of release-note text, from the first real run (24.4 notes, 128,309 characters, Claude
+# Opus 5.5, 2026-12-01: 64,954 input and 30,980 output tokens, $0.88). Input is about twice the text: every
+# 12-page batch resends the instructions and the schema, plus its overlap page. Output is about as long as the
+# text: each change is written out with its quote. Rounded up, so the estimate errs high.
+INPUT_TOKENS_PER_CHAR = 0.51
+OUTPUT_TOKENS_PER_CHAR = 0.25
+
+
 def estimate_cost(chars: int, model: str) -> float:
-    """Estimated US dollars to extract this many characters: input tokens ≈ chars / 4, output ≈ half the input."""
-    input_tokens = chars / 4
-    return usage_cost(input_tokens, 0.5 * input_tokens, model)
+    """Estimated US dollars to extract this many characters (see INPUT_TOKENS_PER_CHAR)."""
+    return usage_cost(chars * INPUT_TOKENS_PER_CHAR, chars * OUTPUT_TOKENS_PER_CHAR, model)
 
 
 def usage_cost(input_tokens: float, output_tokens: float, model: str) -> float:

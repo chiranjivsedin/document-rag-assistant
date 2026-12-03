@@ -110,10 +110,15 @@ def test_page_batches_overlap_one_page():
     assert [len(b) for b in page_batches(pages[:12])] == [12]  # no extra one-page batch of just the overlap
 
 
-def test_estimate_cost():
-    # 28,750 in × $4/M + 14,375 out × $20/M
-    assert estimate_cost(115_000, "claude-opus-5-5") == pytest.approx(0.40, abs=0.01)
-    assert estimate_cost(115_000, "claude-sonnet-5-5") == pytest.approx(0.20, abs=0.01)
+def test_estimate_cost_matches_the_first_real_run():
+    # The 24.4 release notes (128,309 characters) cost $0.88 with Claude Opus 5.5 on 2026-12-01: 64,954 input and
+    # 30,980 output tokens. The old estimate (input = chars / 4, output = half that) said $0.45.
+    assert estimate_cost(128_309, "claude-opus-5-5") == pytest.approx(0.88, rel=0.05)
+    assert estimate_cost(128_309, "claude-sonnet-5-5") == pytest.approx(0.44, rel=0.05)  # half the price per token
+
+
+def test_estimate_cost_errs_high_rather_than_low():
+    assert estimate_cost(128_309, "claude-opus-5-5") >= 0.88
 
 
 def test_schema_requires_every_field_and_allows_no_others():
