@@ -159,7 +159,7 @@ The tables are created on first use like the tag tables (no migrations), with a 
     - Without `--yes` it lists the files to process, estimates the tokens and cost, and stops.
     - With `--yes` it runs and prints, per file, rows stored, rows dropped by validation, and the API usage.
 - **Model:** `claude-opus-5-5` by default for extraction. It's a one-time job where accuracy matters most, and Sonnet 5.5 can be set instead via a setting (e.g. `EXTRACTION_MODEL`). The builder may use the Message Batches API (half price, results within hours) if the SDK wrapper allows it cleanly.
-- **Cost (estimate, to confirm on the first real file):** about 800k input tokens and 300–500k output tokens (including thinking) for all 36 notes (31 platform + 5 Content Server). That is roughly $12–18 once on Opus 5.5, and about half that on Sonnet 5.5 or with batches.
+- **Cost (estimate, to confirm on the first real file):** about 800k input tokens and 300–500k output tokens (including thinking) for all 36 notes (31 platform + 5 Content Server). That is roughly $12–18 once on Opus 5.5, and about half that on Sonnet 5.5 or with batches. **Measured 2026-12-01:** the 24.4 notes alone took 64,954 input and 30,980 output tokens ($0.88), about twice the estimate, so all 36 notes come to roughly $30–40; `estimate_cost()` is now calibrated on that run.
 
 ### 3. Recognising a comparison question
 
