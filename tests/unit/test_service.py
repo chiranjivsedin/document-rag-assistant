@@ -108,8 +108,8 @@ def test_ask_answers_from_retrieved_passages():
     assert result.text == "Classic Desktop is deprecated [1]."
     assert [doc.page_content for doc in result.sources] == ["Classic Desktop is deprecated.", "Use Acme Web instead."]
     assert [doc.metadata["distance"] for doc in result.sources] == [0.2, 0.4]
-    # 4 candidates per passage asked, to keep places for release notes (PREFERRED_DOC_TYPE)
-    assert store.searches == [{"query": "What is deprecated?", "k": 12,
+    # the passages asked for: no extra candidates, as PREFERRED_DOC_TYPE is off by default
+    assert store.searches == [{"query": "What is deprecated?", "k": 3,
                                "filter": {"version": "1.0", "product": "acme"}}]
 
 
@@ -123,14 +123,17 @@ def release_notes_case(store_results_count: int = 8):
 
 
 def test_find_passages_keeps_places_for_release_notes():
-    docs = find_passages(services_with(FakeStore(release_notes_case())), "Which PostgreSQL versions are supported?", k=5)
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "PREFERRED_DOC_TYPE": "release-notes"})
+    store = FakeStore(release_notes_case())
+    docs = find_passages(Services(settings=settings, store=store, chat_model=None),
+                         "Which PostgreSQL versions are supported?", k=5)
     assert len(docs) == 5
     assert [d.metadata["doc_type"] for d in docs].count("release-notes") == 1
     assert [d.metadata["distance"] for d in docs] == sorted(d.metadata["distance"] for d in docs)
 
 
 def test_find_passages_without_a_preferred_type_is_plain_top_k():
-    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "PREFERRED_DOC_TYPE": ""})
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url})  # off by default
     store = FakeStore(release_notes_case())
     docs = find_passages(Services(settings=settings, store=store, chat_model=None), "Q?", k=5)
     assert [d.metadata["doc_type"] for d in docs] == ["upgrade-guide"] * 5
