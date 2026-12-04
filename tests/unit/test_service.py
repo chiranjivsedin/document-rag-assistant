@@ -133,11 +133,21 @@ def test_find_passages_keeps_places_for_release_notes():
 
 
 def test_find_passages_without_a_preferred_type_is_plain_top_k():
-    settings = get_settings({"DATABASE_URL": SETTINGS.database_url})  # off by default
+    # off by default; duplicate removal (which also fetches more) switched off to see the plain search
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "DEDUPE_VERSIONS": "false"})
     store = FakeStore(release_notes_case())
     docs = find_passages(Services(settings=settings, store=store, chat_model=None), "Q?", k=5)
     assert [d.metadata["doc_type"] for d in docs] == ["upgrade-guide"] * 5
     assert store.searches[0]["k"] == 5
+
+
+def test_find_passages_drops_cross_version_duplicates_only_without_a_version():
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "HYBRID_SEARCH": "false"})
+    store = FakeStore(release_notes_case())
+    services = Services(settings=settings, store=store, chat_model=None)
+    find_passages(services, "Q?", k=3)
+    find_passages(services, "Q?", k=3, version="1.0")
+    assert [search["k"] for search in store.searches] == [12, 3]  # extra candidates only when versions can repeat
 
 
 def test_ask_hides_sources_when_the_model_does_not_know():
@@ -230,7 +240,7 @@ def test_find_passages_defaults_to_three_passages():
     store = FakeStore(release_notes_case())
     docs = find_passages(Services(settings=settings, store=store, chat_model=None), "Q?")
     assert len(docs) == 3
-    assert store.searches[0]["k"] == 3
+    assert store.searches[0]["k"] == 12  # no version: 4 candidates per passage, to drop cross-version duplicates
 
 
 def test_ask_with_an_empty_sources_set_answers_i_dont_know_without_the_model():

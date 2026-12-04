@@ -205,3 +205,8 @@ def test_voyage_embedding_settings():
 def test_a_voyage_provider_needs_a_voyage_model():
     with pytest.raises(ValueError, match="EMBEDDING_MODEL 'nomic-embed-text' is not a Voyage model"):
         get_settings({"EMBEDDING_PROVIDER": "voyage", "EMBEDDING_MODEL": "nomic-embed-text"})
+
+
+def test_cross_version_duplicates_are_dropped_by_default():
+    assert get_settings({}).dedupe_versions is True
+    assert get_settings({"DEDUPE_VERSIONS": "false"}).dedupe_versions is False

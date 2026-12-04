@@ -1,6 +1,7 @@
 """Retrieve the chunks most relevant to a question, optionally limited to a product, version and/or document type,
 and to a set of source files (the documents having the tags chosen in chat)."""
 
+import re
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import Protocol
@@ -13,9 +14,18 @@ from langchain_core.vectorstores import VectorStore
 # because reading the passages is most of its time.
 DEFAULT_K = 3
 
-# With a preference, or with hybrid search, this many candidates per requested passage are fetched (from each search)
-# to choose from.
+# With a preference, with hybrid search, or when dropping cross-version duplicates, this many candidates per
+# requested passage are fetched (from each search) to choose from.
 CANDIDATES_PER_RESULT = 4
+
+# Guides repeat most of their text from release to release, so with no version chosen the same passage from 22.4,
+# 24.4 and 26.4 can fill all k places. Passages of different versions whose words overlap at least this much
+# (Jaccard, the "Section:" label left out) count as one. Measured on the 28-question test over the whole library
+# (2026-12-04): copies of a passage scored 0.97-1.0, different passages almost never 0.9 or more.
+DUPLICATE_SIMILARITY = 0.9
+_SECTION_LABEL = re.compile(r"^Section:[^\n]*\n")
+_WORD = re.compile(r"[a-z0-9]+")
+_NUMERIC_VERSION = re.compile(r"\d+(?:\.\d+)*")
 
 
 @dataclass(frozen=True)
@@ -56,12 +66,14 @@ def retrieve(
     hybrid: Hybrid | None = None,
     doc_type: str | None = None,
     sources: Set[str] | None = None,
+    dedupe_versions: bool = False,
 ) -> list[Document]:
     """The k most relevant chunks, best first, each with its cosine distance in metadata["distance"]
     (0 = same meaning; larger = less related). Without `hybrid`, best = closest. With `hybrid`, the vector and
     keyword rankings are fused (see fuse()) and each chunk says which search found it in metadata["found_by"]
     ("vector", "keyword" or "both"). With `prefer`, see choose(). With `sources`, only chunks of those source files
-    are searched (an empty set finds nothing)."""
+    are searched (an empty set finds nothing). With `dedupe_versions` and no `version`, a passage repeated across
+    versions counts once, as its newest version (see drop_version_duplicates())."""
     filters = {name: value for name, value in (("version", version), ("product", product), ("doc_type", doc_type))
                if value}
     if sources is not None and not sources:
@@ -70,8 +82,9 @@ def retrieve(
     if sources is not None:
         store_filter["source"] = {"$in": sorted(sources)}  # the store ANDs the fields of one filter dict
     active = prefer is not None and prefer.slots > 0
+    dedupe = dedupe_versions and not version
     if hybrid is None:
-        fetch = k * CANDIDATES_PER_RESULT if active else k
+        fetch = k * CANDIDATES_PER_RESULT if active or dedupe else k
         results = store.similarity_search_with_score(question, k=fetch, filter=store_filter or None)
         candidates = _with_distance(results)
     else:
@@ -90,7 +103,42 @@ def retrieve(
             key = _identity(doc)
             doc.metadata["found_by"] = "both" if key in by_vector and key in by_keyword else (
                 "vector" if key in by_vector else "keyword")
+    if dedupe:
+        candidates = drop_version_duplicates(candidates)
     return choose(candidates, k, prefer) if active else candidates[:k]
+
+
+def drop_version_duplicates(candidates: list[Document], threshold: float = DUPLICATE_SIMILARITY) -> list[Document]:
+    """The candidates (best first) with each passage repeated across versions kept once: the newest version's copy,
+    in the place of the best-ranked copy. Copies within one version are left alone."""
+    kept: list[Document] = []
+    words: list[set[str]] = []
+    for doc in candidates:
+        own = _words(doc.page_content)
+        match = next((i for i, other in enumerate(kept)
+                      if other.metadata.get("version") != doc.metadata.get("version")
+                      and _overlap(own, words[i]) >= threshold), None)
+        if match is None:
+            kept.append(doc)
+            words.append(own)
+        elif _version_key(doc.metadata.get("version")) > _version_key(kept[match].metadata.get("version")):
+            kept[match], words[match] = doc, own
+    return kept
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(_SECTION_LABEL.sub("", text).lower()))
+
+
+def _overlap(a: set[str], b: set[str]) -> float:
+    return len(a & b) / len(a | b) if a or b else 1.0
+
+
+def _version_key(code: str | None) -> tuple:
+    """Versions in numeric order (9.4 before 16.2); anything else sorts first."""
+    if code and _NUMERIC_VERSION.fullmatch(code):
+        return (1, tuple(int(part) for part in code.split(".")))
+    return (0, ())
 
 
 def _with_distance(results: Sequence[tuple[Document, float]]) -> list[Document]:

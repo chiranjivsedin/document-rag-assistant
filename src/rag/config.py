@@ -33,6 +33,9 @@ class Settings:
     # with Reciprocal Rank Fusion, a passage scoring 1 / (hybrid_rrf_k + its rank) per list (retrieval.search.fuse).
     hybrid_search: bool
     hybrid_rrf_k: int
+    # With no version chosen, a passage repeated across versions counts once, as its newest version
+    # (retrieval.search.drop_version_duplicates).
+    dedupe_versions: bool
     documents_dir: str
     max_upload_mb: int  # largest file the document library accepts
     database_url: str | None
@@ -74,6 +77,7 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         preferred_doc_type_max_gap=_float(env, "PREFERRED_DOC_TYPE_MAX_GAP", 0.15),
         hybrid_search=_bool(env, "HYBRID_SEARCH", True),
         hybrid_rrf_k=_int(env, "HYBRID_RRF_K", 10),
+        dedupe_versions=_bool(env, "DEDUPE_VERSIONS", True),
         documents_dir=env.get("DOCUMENTS_DIR", "documents"),
         max_upload_mb=_int(env, "MAX_UPLOAD_MB", 50),
         database_url=env.get("DATABASE_URL") or None,

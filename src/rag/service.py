@@ -118,7 +118,7 @@ def find_passages(
     if settings.hybrid_search and services.keyword_search is not None:
         hybrid = Hybrid(services.keyword_search, settings.hybrid_rrf_k)
     return retrieve(services.store, question, k=k, version=version, product=product, prefer=prefer, hybrid=hybrid,
-                    doc_type=doc_type, sources=sources)
+                    doc_type=doc_type, sources=sources, dedupe_versions=settings.dedupe_versions)
 
 
 def tag_sources(tags: TagLists, selected: Mapping[str, Sequence[str]] | None) -> set[str] | None:
