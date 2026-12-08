@@ -1245,6 +1245,16 @@ textarea {
   color: var(--text-3);
 }
 
+/* The AI notice under the question box: quiet, but never hidden. */
+.ai-notice {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+  text-wrap: balance;
+}
+
 /* ---------- Chat: thread ---------- */
 
 .chat-thread {

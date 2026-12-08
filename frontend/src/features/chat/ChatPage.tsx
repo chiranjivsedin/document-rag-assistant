@@ -194,9 +194,13 @@ export function ChatPage({ prefill = null, onHistoryChange }: Props) {
           <span className="banner-body">{formError}</span>
         </p>
       )}
+      {/* Always shown, also on narrow screens where the keyboard tip below is hidden. */}
+      <p className="ai-notice">
+        Answers are written by AI from your indexed documents and can be wrong. Open the cited passage before you rely
+        on one.
+      </p>
       <p className="composer-note">
-        Answers come only from your indexed documents. <kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a
-        new line.
+        <kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.
       </p>
     </div>
   );

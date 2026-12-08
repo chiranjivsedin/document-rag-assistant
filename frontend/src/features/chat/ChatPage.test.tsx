@@ -641,3 +641,21 @@ describe("ChatPage, the version hint", () => {
     expect(screen.queryByText(/No version selected/)).toBeNull();
   });
 });
+
+describe("ChatPage, the AI notice", () => {
+  const NOTICE =
+    "Answers are written by AI from your indexed documents and can be wrong. Open the cited passage before you rely on one.";
+
+  it("is shown under the question box before anything is asked", () => {
+    render(<ChatPage />, { wrapper });
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it("stays under the question box during a conversation", async () => {
+    answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText("Answered by gemma3:4b in 18.4 s");
+    expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+  });
+});
