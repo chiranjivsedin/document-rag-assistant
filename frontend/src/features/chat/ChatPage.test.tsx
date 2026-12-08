@@ -590,3 +590,54 @@ describe("ChatPage: filters from the master lists", () => {
     await screen.findByText("Compared 24.1 → 24.2 (1 release), 3 not covered");
   });
 });
+
+describe("ChatPage, the version hint", () => {
+  const COMPARISON: ChatResponse = {
+    ...ANSWERED,
+    sources: ANSWERED.sources.map((source) => ({ ...source, distance: null })),
+    comparison: { from: "16.2", to: "24.4", versions_covered: ["24.4"], versions_missing: [] },
+  };
+  const fromVersions = (...versions: string[]): ChatResponse => ({
+    ...ANSWERED,
+    sources: ANSWERED.sources.map((source, index) => ({ ...source, version: versions[index] ?? versions[0] })),
+  });
+
+  it("names the versions an answer without a chosen version drew on, newest last", async () => {
+    answer(fromVersions("24.4", "9.4", "16.2"));
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText(
+      "No version selected: these passages come from 9.4, 16.2 and 24.4. Choose a version for exact facts.",
+    );
+  });
+
+  it("says when every passage is from one version", async () => {
+    answer(fromVersions("26.4", "26.4", "26.4"));
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText("No version selected: these passages are all from 26.4.");
+  });
+
+  it("stays out of the way when a version was chosen", async () => {
+    answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?", { version: "1.0" });
+    await screen.findByText("Answered by gemma3:4b in 18.4 s");
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+  });
+
+  it("is not shown for a version comparison or a no-answer reply", async () => {
+    answer(COMPARISON);
+    const { unmount } = render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText(/Compared 16.2/);
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+    unmount();
+
+    answer({ answer: NO_ANSWER, no_answer: true, sources: [], model: "gemma3:4b", elapsed_ms: 900 });
+    render(<ChatPage />, { wrapper });
+    await ask("Unrelated?");
+    await screen.findByText("No answer found in the documents.");
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+  });
+});

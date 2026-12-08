@@ -95,7 +95,9 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
         </div>
       )}
 
-      {turn.status === "answered" && <Answer turnId={turn.id} response={turn.response} />}
+      {turn.status === "answered" && (
+        <Answer turnId={turn.id} response={turn.response} versionChosen={Boolean(turn.request.version)} />
+      )}
 
       {turn.status === "failed" && (
         <div className="turn-problem">
@@ -139,7 +141,20 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function Answer({ turnId, response }: { turnId: number; response: ChatResponse }) {
+/** With no version chosen, which versions the passages came from: guides repeat across versions but some facts (a
+ * planned removal date, supported platforms) differ, so the reader should know the answer may combine them. */
+function versionHint(response: ChatResponse): string | null {
+  if (response.comparison) return null;
+  const versions = [...new Set(response.sources.map((source) => source.version).filter((v): v is string => !!v))].sort(
+    (a, b) => a.localeCompare(b, undefined, { numeric: true }),
+  );
+  if (versions.length === 0) return null;
+  if (versions.length === 1) return `No version selected: these passages are all from ${versions[0]}.`;
+  const list = `${versions.slice(0, -1).join(", ")} and ${versions[versions.length - 1]}`;
+  return `No version selected: these passages come from ${list}. Choose a version for exact facts.`;
+}
+
+function Answer({ turnId, response, versionChosen }: { turnId: number; response: ChatResponse; versionChosen: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [revealRequest, setRevealRequest] = useState(0); // counts selections, so each one scrolls and focuses
   // Citations map to the numbers the API gave the sources (they match the [n] in the prompt), not to list positions.
@@ -159,6 +174,7 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
     if (revealRequest > 0 && selected !== null) revealSource(turnId, selected);
   }, [revealRequest, selected, turnId]);
 
+  const hint = versionChosen ? null : versionHint(response);
   const seconds = (response.elapsed_ms / 1000).toFixed(1);
   const meta =
     response.model_used === false
@@ -256,6 +272,7 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
           </p>
         )}
         {renderBlocks()}
+        {hint && <p className="hint answer-scope">{hint}</p>}
         <footer className="answer-foot">
           <span className="answer-meta">{meta}</span>
           <CopyButton text={response.answer} />
