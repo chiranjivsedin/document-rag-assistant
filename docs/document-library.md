@@ -60,7 +60,7 @@ Never automatic. With `LLM_PROVIDER=anthropic` and a key, preview then run:
 .venv/Scripts/python.exe scripts/extract_changes.py --only "24.4/release-notes" --yes   # one file first
 ```
 
-The 24.4 notes cost $0.88; all 36 notes about $30–40. Or press **Prepare** on the Documents screen (admin key).
+The 24.4 notes (63 pages) cost $0.88; all 36 notes about $23 (the calibrated estimate, which errs high: most of the older notes are short). Or press **Prepare** on the Documents screen (admin key).
 
 ## 4. Back up, and move to another machine
 

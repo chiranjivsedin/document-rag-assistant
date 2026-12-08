@@ -199,7 +199,7 @@ $env:FRONTEND_DIST = "frontend\dist"
 
 ## 10. Compare versions (optional)
 
-Chat can answer "What changed between 16.2 and 24.4?" from a change list that Claude extracts once from the release notes of `content-management` (other products' notes are not used). Extracting costs money (roughly $30–40 for all 36 notes with `claude-opus-5-5`; the 24.4 notes cost $0.88), so a person starts it; answering a comparison afterwards also works with Ollama (the items are then listed, not summarised).
+Chat can answer "What changed between 16.2 and 24.4?" from a change list that Claude extracts once from the release notes of `content-management` (other products' notes are not used). Extracting costs money (about $23 for all 36 notes with `claude-opus-5-5`; the 24.4 notes cost $0.88), so a person starts it; answering a comparison afterwards also works with Ollama (the items are then listed, not summarised).
 
 **Settings (`.env`), then restart the API:**
 
