@@ -56,4 +56,4 @@ cd frontend && npm install && npm run dev                         # web app on h
 
 ## Hosting (planned, not built)
 
-The application may later be hosted on an existing, underutilized Azure Windows Server VM, with PostgreSQL as its database. That machine is shared infrastructure, not part of this project; its access and configuration details are kept out of this repository (in a git-ignored `CLAUDE.local.md` on the developer's machine).
+No host at the moment. The shared Azure Windows Server VM planned earlier (a trial deployment ran there in November 2026) was deleted in December 2026; `docs/deployment-azure-vm.md` and `docs/approval-request-azure-vm.md` describe that machine and are kept for reference only. With answers from Claude and embeddings from Voyage AI, a new host only runs the API and PostgreSQL with pgvector (no Ollama, no GPU): about 2 CPU cores, 8 GB RAM and 20 GB of disk; Linux with Docker is the simplest fit (not yet tried). Keep any host's access and configuration details out of this repository (in the git-ignored `CLAUDE.local.md`).
