@@ -70,7 +70,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     """Build the app. `services`, `library`, `tags` and `change_store` can be passed in prebuilt (tests); otherwise
     they are built on first use."""
     settings = settings or get_settings()
-    app = FastAPI(title="RAG prototype API", version="0.1.0")
+    app = FastAPI(title="Docs Assistant API", version="0.1.0")
     app.state.settings = settings
     # Added before CORS, so CORS stays the outer layer and its headers reach the browser on a 413 too.
     app.add_middleware(UploadSizeLimit, max_upload_mb=settings.max_upload_mb)

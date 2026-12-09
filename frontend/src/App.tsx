@@ -119,7 +119,10 @@ export function App() {
         <div className="sidebar-top">
           <div className="brand">
             <LogoMark />
-            <span className="brand-name">RAG Assistant</span>
+            <span className="brand-text">
+              <span className="brand-name">Docs Assistant</span>
+              <span className="brand-sub">for OpenText Content Suite</span>
+            </span>
           </div>
           <button type="button" className="icon-button menu-close" onClick={() => setMenuOpen(false)} aria-label="Close menu">
             <CloseIcon />

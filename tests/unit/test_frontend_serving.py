@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from rag.api import app as api
 from rag.config import get_settings
 
-INDEX = "<!doctype html><title>RAG Assistant</title><div id=root></div>"
+INDEX = "<!doctype html><title>Docs Assistant</title><div id=root></div>"
 SCRIPT = "console.log('app');"
 SECRET = "must never be served"
 
@@ -172,7 +172,7 @@ def test_api_routes_answer_as_before(dist):
     assert health.status_code == 200
     assert health.headers["content-type"] == "application/json"
     assert health.json()["status"] == "ok"
-    assert client.get("/openapi.json").json()["info"]["title"] == "RAG prototype API"
+    assert client.get("/openapi.json").json()["info"]["title"] == "Docs Assistant API"
     assert client.get("/docs").status_code == 200
 
 
