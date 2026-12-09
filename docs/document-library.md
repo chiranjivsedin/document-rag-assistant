@@ -8,7 +8,7 @@ one-off documents, use **Upload** on the Documents screen instead: it files and 
 The app reads documents only from `DOCUMENTS_DIR` (`documents/` in the repository folder, git-ignored), laid out as
 `<product>/<version>/<doc_type>/<file>.pdf`. The folder names are the tags: `content-management/24.4/admin-guide/`
 gives every passage of those files Product `content-management`, Version `24.4` and Document type `admin-guide`.
-The document types are on the Tags screen's master list:
+The document types come from the Tags screen's master list. A new database starts with all of them; on a database made before December 2026, an administrator adds any missing type there (Add value, under Document type):
 
 | Document type | What it holds |
 | --- | --- |

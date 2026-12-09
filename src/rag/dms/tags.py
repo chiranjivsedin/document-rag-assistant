@@ -48,6 +48,10 @@ SEED_VALUES: dict[str, list[tuple[str, str]]] = {
         ("upgrade-guide", "Upgrade guide"),
         ("admin-guide", "Administration guide"),
         ("cs-release-notes", "Content Server release notes"),
+        ("user-guide", "User guide"),
+        ("config-guide", "Configuration guide"),
+        ("deployment-guide", "Deployment guide"),
+        ("security-guide", "Security guide"),
     ],
 }
 

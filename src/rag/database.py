@@ -33,6 +33,17 @@ def table_exists(database_url: str, table: str) -> bool:
         return conn.execute("SELECT to_regclass(%s) IS NOT NULL", (table,)).fetchone()[0]
 
 
+def vector_dimensions(database_url: str, table: str, column: str = "embedding") -> int | None:
+    """The declared size of a pgvector column (pgvector keeps it in the column's type modifier), or None when the
+    table or column doesn't exist or has no fixed size."""
+    with connect(database_url) as conn:
+        row = conn.execute(
+            "SELECT atttypmod FROM pg_attribute WHERE attrelid = to_regclass(%s) AND attname = %s AND NOT attisdropped",
+            (table, column),
+        ).fetchone()
+    return row[0] if row and row[0] > 0 else None
+
+
 def delete_chunks(database_url: str, table: str, source: str) -> int:
     """Remove one source file's chunks; returns how many were removed (0 if none, or no table yet)."""
     if not table_exists(database_url, table):

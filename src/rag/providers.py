@@ -13,7 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
 from rag.config import Settings
-from rag.database import async_database_url, table_exists
+from rag.database import async_database_url, table_exists, vector_dimensions
 from rag.retrieval.keyword import ensure_text_search, keyword_search
 from rag.retrieval.search import KeywordSearch
 
@@ -134,6 +134,9 @@ def unavailable_errors() -> tuple[type[Exception], ...]:
     anthropic = _anthropic()
     if anthropic is not None:
         errors += (anthropic.APIConnectionError,)  # includes APITimeoutError
+    voyage = _voyage_errors()
+    if voyage is not None:
+        errors += (voyage.APIConnectionError, voyage.ServiceUnavailableError, voyage.Timeout)
     return errors
 
 
@@ -149,6 +152,11 @@ def model_errors() -> tuple[type[Exception], ...]:
     anthropic = _anthropic()
     if anthropic is not None:
         errors += (anthropic.APIStatusError, anthropic.APITimeoutError)
+    voyage = _voyage_errors()
+    if voyage is not None:
+        # The voyageai SDK's errors derive only from Exception. Its connection, outage and timeout errors are in
+        # unavailable_errors(), which callers check first; everything else (a rejected key, a rate limit) is here.
+        errors += (voyage.VoyageError,)
     return errors
 
 
@@ -167,6 +175,27 @@ def run_stopping_errors() -> tuple[type[Exception], ...]:
     return (anthropic.AuthenticationError, anthropic.PermissionDeniedError)
 
 
+def _voyage_errors():
+    """The voyageai SDK's error module, or None where the optional "voyage" dependencies aren't installed."""
+    try:
+        import voyageai.error
+    except ImportError:
+        return None
+    return voyageai.error
+
+
+def check_vector_size(existing: int | None, wanted: int, table: str) -> None:
+    """Refuse an existing vector table whose vectors have another size than the embedding model gives (None = no
+    such table yet). Without it, switching EMBEDDING_PROVIDER but keeping VECTOR_TABLE failed only while indexing,
+    after the first file's old chunks had been deleted."""
+    if existing is not None and existing != wanted:
+        raise ValueError(
+            f"VECTOR_TABLE {table} holds {existing}-dimension vectors, but the embedding model gives {wanted}. "
+            "Each embedding model needs its own table: set VECTOR_TABLE to a new name (or the table made for this "
+            "model) and index the documents into it."
+        )
+
+
 def _anthropic():
     """The Anthropic SDK module, or None where the optional "anthropic" dependencies aren't installed."""
     try:
@@ -183,10 +212,13 @@ def _pgvector_store(settings: Settings, embeddings: Embeddings) -> VectorStore:
         raise ValueError("DATABASE_URL is required when VECTOR_STORE is pgvector")
 
     engine = PGEngine.from_connection_string(url=async_database_url(settings.database_url))
-    if not table_exists(settings.database_url, settings.vector_table):
+    size = len(embeddings.embed_query("dimension probe"))
+    if table_exists(settings.database_url, settings.vector_table):
+        check_vector_size(vector_dimensions(settings.database_url, settings.vector_table), size, settings.vector_table)
+    else:
         engine.init_vectorstore_table(
             table_name=settings.vector_table,
-            vector_size=len(embeddings.embed_query("dimension probe")),
+            vector_size=size,
             metadata_columns=[Column(name, sql_type) for name, sql_type in METADATA_COLUMNS.items()],
         )
     if settings.hybrid_search:

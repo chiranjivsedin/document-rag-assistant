@@ -83,6 +83,7 @@ def main() -> int:
         return 0
     if not chosen:
         print("Nothing to prepare.")
+        return 0
 
     try:
         extractor = get_extractor(settings)

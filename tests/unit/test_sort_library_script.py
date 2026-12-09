@@ -94,3 +94,12 @@ def test_unsorted_pdfs_make_the_run_fail(tmp_path, capsys):
     make(tmp_path / "in", "24.4/Content Server 24.4 - Unknown Thing.pdf")
     assert sort_library.main([str(tmp_path / "in"), str(tmp_path / "out")]) == 1
     assert "Unknown Thing" in capsys.readouterr().out
+
+
+
+def test_every_document_type_it_files_into_is_on_the_seeded_master_list():
+    from rag.dms.tags import SEED_VALUES
+
+    seeded = {code for code, _ in SEED_VALUES["doc_type"]}
+    produced = {doc_type for doc_type, _ in sort_library.TITLE_RULES} | {"release-notes", "cs-release-notes"}
+    assert produced <= seeded

@@ -109,14 +109,16 @@ def retrieve(
 
 
 def drop_version_duplicates(candidates: list[Document], threshold: float = DUPLICATE_SIMILARITY) -> list[Document]:
-    """The candidates (best first) with each passage repeated across versions kept once: the newest version's copy,
-    in the place of the best-ranked copy. Copies within one version are left alone."""
+    """The candidates (best first) with each passage repeated across versions of one product kept once: the newest
+    version's copy, in the place of the best-ranked copy. Copies within one version, or of another product, are
+    left alone."""
     kept: list[Document] = []
     words: list[set[str]] = []
     for doc in candidates:
         own = _words(doc.page_content)
         match = next((i for i, other in enumerate(kept)
                       if other.metadata.get("version") != doc.metadata.get("version")
+                      and other.metadata.get("product") == doc.metadata.get("product")
                       and _overlap(own, words[i]) >= threshold), None)
         if match is None:
             kept.append(doc)

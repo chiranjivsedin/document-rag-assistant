@@ -133,12 +133,30 @@ def test_vector_store_adds_the_keyword_search_column_only_with_hybrid_search(mon
 
     calls = []
     monkeypatch.setattr(providers, "table_exists", lambda url, table: True)  # an existing table, maybe without it
+    monkeypatch.setattr(providers, "vector_dimensions", lambda url, table: 3)  # of the same size as the model's
     monkeypatch.setattr(providers, "ensure_text_search", lambda url, table: calls.append((url, table)))
     monkeypatch.setattr(langchain_postgres.PGEngine, "from_connection_string", staticmethod(lambda url: "engine"))
     monkeypatch.setattr(langchain_postgres.PGVectorStore, "create_sync", staticmethod(lambda **kwargs: "store"))
     settings = get_settings({"DATABASE_URL": "postgresql://u:p@127.0.0.1:5433/rag", "HYBRID_SEARCH": hybrid})
-    assert get_vector_store(settings, embeddings=None) == "store"
+    assert get_vector_store(settings, embeddings=ThreeNumbers()) == "store"
     assert calls == ensured
+
+
+class ThreeNumbers:
+    """Embeddings stand-in giving 3-number vectors."""
+
+    def embed_query(self, text):
+        return [0.1, 0.2, 0.3]
+
+
+def test_vector_store_refuses_an_existing_table_of_another_size(monkeypatch):
+    from rag import providers
+
+    monkeypatch.setattr(providers, "table_exists", lambda url, table: True)
+    monkeypatch.setattr(providers, "vector_dimensions", lambda url, table: 768)
+    settings = get_settings({"DATABASE_URL": "postgresql://u:p@127.0.0.1:5433/rag", "VECTOR_TABLE": "chunks"})
+    with pytest.raises(ValueError, match="VECTOR_TABLE chunks holds 768-dimension vectors"):
+        get_vector_store(settings, embeddings=ThreeNumbers())
 
 
 def test_get_extractor_needs_anthropic():
@@ -181,3 +199,26 @@ def test_backend_failure_reports_a_claude_timeout_as_a_failed_model_call():
     assert backend_failure(anthropic.APITimeoutError(request=request)) == (502, CLAUDE_TOO_SLOW)
     assert "too long" in CLAUDE_TOO_SLOW
     assert backend_failure(anthropic.APIConnectionError(request=request)) == (503, UNAVAILABLE)
+
+
+def test_voyage_errors_map_to_unavailable_and_model_failed():
+    # The voyageai SDK's errors derive only from Exception: unclassified, a revoked key was a generic 500.
+    import voyageai.error as voyage
+
+    from rag.api.errors import UNAVAILABLE, backend_failure
+
+    for error in (voyage.APIConnectionError("down"), voyage.ServiceUnavailableError("busy"), voyage.Timeout("slow")):
+        assert backend_failure(error) == (503, UNAVAILABLE)
+    for error in (voyage.AuthenticationError("revoked"), voyage.RateLimitError("429"), voyage.InvalidRequestError("x")):
+        status, message = backend_failure(error)
+        assert status == 502 and message.startswith("The model service failed")
+
+
+def test_an_existing_table_with_another_vector_size_is_refused_before_anything_changes():
+    from rag.providers import check_vector_size
+
+    check_vector_size(None, 1024, "chunks_voyage")  # a new table: nothing to compare
+    check_vector_size(1024, 1024, "chunks_voyage")
+    with pytest.raises(ValueError, match="VECTOR_TABLE chunks holds 768-dimension vectors, but the embedding model "
+                                         "gives 1024"):
+        check_vector_size(768, 1024, "chunks")

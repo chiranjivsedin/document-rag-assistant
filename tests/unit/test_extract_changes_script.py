@@ -150,9 +150,17 @@ def test_only_and_limit_choose_the_files_for_preview_and_run(run):
 
 
 def test_only_without_a_match_says_so(run):
-    code, out, err, _, extractor = run("--only", "nothing-like-this", "--yes")
+    code, out, err, store, extractor = run("--only", "nothing-like-this", "--yes")
     assert code == 0 and extractor.calls == 0
     assert "No pending release note matches" in out + err
+    assert store.locks == []  # stopped there: no lock taken, nothing touched
+
+
+def test_nothing_pending_with_yes_stops_without_taking_the_lock(run):
+    run("--yes")  # prepares all three
+    code, out, _, store, _ = run("--yes")
+    assert code == 0 and "Nothing to prepare." in out
+    assert len(store.locks) == 1  # only the first run's
 
 
 def test_run_prints_rows_usage_and_cost_per_file_and_in_total(run):

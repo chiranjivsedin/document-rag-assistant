@@ -343,3 +343,10 @@ def test_versions_compare_as_numbers():
 def test_duplicates_are_kept_unless_asked():
     docs = retrieve(FakeStore([versioned(SESSION, "22.4", 0.2), versioned(SESSION, "26.4", 0.3)]), "q")
     assert len(docs) == 2
+
+
+
+def test_near_identical_passages_of_different_products_are_both_kept():
+    a, b = versioned(SESSION, "23.4", 0.2), versioned(SESSION, "24.4", 0.3)
+    a[0].metadata["product"], b[0].metadata["product"] = "acme-dms", "acme-capture"
+    assert len(retrieve(FakeStore([a, b]), "q", dedupe_versions=True)) == 2

@@ -52,3 +52,21 @@ def test_search_and_version_filter(store):
     only_16_2 = store.similarity_search("Is Webtop deprecated?", k=3, filter={"version": "16.2"})
     assert {d.metadata["version"] for d in only_16_2} == {"16.2"}
     assert len(only_16_2) == 2
+
+
+def test_an_existing_tables_vector_size_is_read_and_a_different_model_refused(store):
+    """Reopening the table with a model of another size must fail before any chunk is deleted (code review,
+    2026-12-09: switching EMBEDDING_PROVIDER but keeping VECTOR_TABLE lost a file's chunks mid-ingest)."""
+    from rag.database import vector_dimensions
+
+    db_url = os.environ.get("DATABASE_URL", LOCAL_DB)
+    assert vector_dimensions(db_url, TABLE) == 768  # nomic-embed-text
+    assert vector_dimensions(db_url, "no_such_table") is None
+
+    class OtherSize:
+        def embed_query(self, text):
+            return [0.0] * 1024
+
+    settings = get_settings({"DATABASE_URL": db_url, "VECTOR_TABLE": TABLE})
+    with pytest.raises(ValueError, match=f"VECTOR_TABLE {TABLE} holds 768-dimension vectors"):
+        get_vector_store(settings, OtherSize())
