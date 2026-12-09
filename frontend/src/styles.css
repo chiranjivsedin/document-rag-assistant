@@ -1,4 +1,4 @@
-/* RAG Assistant UI.
+/* Docs Assistant UI.
    Neutral zinc surfaces, one indigo accent, Inter (bundled locally). Light and dark themes: the dark tokens apply
    when the user picks Dark, or when the system is dark and the user hasn't picked Light. */
 
@@ -325,10 +325,22 @@ textarea {
   gap: 10px;
 }
 
+.brand-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
 .brand-name {
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.01em;
+}
+
+.brand-sub {
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--text-3);
 }
 
 .menu-close,
@@ -1245,6 +1257,16 @@ textarea {
   color: var(--text-3);
 }
 
+/* The AI notice under the question box: quiet, but never hidden. */
+.ai-notice {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+  text-wrap: balance;
+}
+
 /* ---------- Chat: thread ---------- */
 
 .chat-thread {
@@ -1321,6 +1343,9 @@ textarea {
 }
 
 .source-strip {
+  /* Contains the cards' absolutely positioned .sr-only labels, so this scroller clips them; otherwise, with many
+     sources, they sit past the window and give the whole page a horizontal scrollbar. */
+  position: relative;
   list-style: none;
   margin: 0;
   padding: 2px 2px 6px;
@@ -1483,6 +1508,29 @@ textarea {
   max-width: 72ch;
   font-size: 16px;
   line-height: 1.75;
+}
+
+.answer-text + .answer-text,
+.answer-list + .answer-text,
+.answer-text + .answer-list {
+  margin-top: 1em;
+}
+
+.answer-scope {
+  margin-bottom: 10px;
+}
+
+.answer-heading {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.answer-list {
+  max-width: 72ch;
+  margin: 0 0 8px;
+  padding-left: 20px;
+  line-height: 1.7;
 }
 
 .cite {
@@ -2356,6 +2404,7 @@ textarea {
 
 /* Table. If it is ever wider than the card, only the table scrolls, never the page. */
 .doc-table-wrap {
+  position: relative; /* clips the header's .sr-only label too (see .source-strip) */
   overflow-x: auto;
 }
 .doc-table {

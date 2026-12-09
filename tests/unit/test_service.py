@@ -60,6 +60,28 @@ def test_build_services_for_ingest_skips_the_chat_model(monkeypatch):
     assert build_services(SETTINGS, with_chat_model=False).chat_model is None
 
 
+def test_build_services_for_claude_adds_a_patient_comparison_model(monkeypatch):
+    monkeypatch.setattr(service, "get_embeddings", lambda settings: "embeddings")
+    monkeypatch.setattr(service, "get_vector_store", lambda settings, embeddings: "store")
+    monkeypatch.setattr(service, "get_keyword_search", lambda settings: None)
+    built_with = []
+
+    def fake_chat_model(settings, **options):
+        built_with.append(options)
+        return f"chat model {options}"
+
+    monkeypatch.setattr(service, "get_chat_model", fake_chat_model)
+    claude = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                           "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"})
+    built = build_services(claude)
+    assert built_with == [{}, {"timeout_seconds": 600, "max_retries": 1}]
+    assert built.comparison_model == "chat model {'timeout_seconds': 600, 'max_retries': 1}"
+    built_with.clear()
+    assert build_services(SETTINGS).comparison_model is None  # Ollama: comparisons are listed without a model
+    assert build_services(claude, with_chat_model=False).comparison_model is None
+    assert built_with == [{}]
+
+
 def test_run_ingest_compares_against_what_is_already_indexed(tmp_path, monkeypatch):
     (tmp_path / "acme" / "1.0" / "release-notes").mkdir(parents=True)
     (tmp_path / "acme" / "1.0" / "release-notes" / "notes.md").write_text("Feature X is new.", encoding="utf-8")
@@ -86,8 +108,8 @@ def test_ask_answers_from_retrieved_passages():
     assert result.text == "Classic Desktop is deprecated [1]."
     assert [doc.page_content for doc in result.sources] == ["Classic Desktop is deprecated.", "Use Acme Web instead."]
     assert [doc.metadata["distance"] for doc in result.sources] == [0.2, 0.4]
-    # 4 candidates per passage asked, to keep places for release notes (PREFERRED_DOC_TYPE)
-    assert store.searches == [{"query": "What is deprecated?", "k": 12,
+    # the passages asked for: no extra candidates, as PREFERRED_DOC_TYPE is off by default
+    assert store.searches == [{"query": "What is deprecated?", "k": 3,
                                "filter": {"version": "1.0", "product": "acme"}}]
 
 
@@ -101,18 +123,31 @@ def release_notes_case(store_results_count: int = 8):
 
 
 def test_find_passages_keeps_places_for_release_notes():
-    docs = find_passages(services_with(FakeStore(release_notes_case())), "Which PostgreSQL versions are supported?", k=5)
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "PREFERRED_DOC_TYPE": "release-notes"})
+    store = FakeStore(release_notes_case())
+    docs = find_passages(Services(settings=settings, store=store, chat_model=None),
+                         "Which PostgreSQL versions are supported?", k=5)
     assert len(docs) == 5
     assert [d.metadata["doc_type"] for d in docs].count("release-notes") == 1
     assert [d.metadata["distance"] for d in docs] == sorted(d.metadata["distance"] for d in docs)
 
 
 def test_find_passages_without_a_preferred_type_is_plain_top_k():
-    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "PREFERRED_DOC_TYPE": ""})
+    # off by default; duplicate removal (which also fetches more) switched off to see the plain search
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "DEDUPE_VERSIONS": "false"})
     store = FakeStore(release_notes_case())
     docs = find_passages(Services(settings=settings, store=store, chat_model=None), "Q?", k=5)
     assert [d.metadata["doc_type"] for d in docs] == ["upgrade-guide"] * 5
     assert store.searches[0]["k"] == 5
+
+
+def test_find_passages_drops_cross_version_duplicates_only_without_a_version():
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "HYBRID_SEARCH": "false"})
+    store = FakeStore(release_notes_case())
+    services = Services(settings=settings, store=store, chat_model=None)
+    find_passages(services, "Q?", k=3)
+    find_passages(services, "Q?", k=3, version="1.0")
+    assert [search["k"] for search in store.searches] == [12, 3]  # extra candidates only when versions can repeat
 
 
 def test_ask_hides_sources_when_the_model_does_not_know():
@@ -205,7 +240,7 @@ def test_find_passages_defaults_to_three_passages():
     store = FakeStore(release_notes_case())
     docs = find_passages(Services(settings=settings, store=store, chat_model=None), "Q?")
     assert len(docs) == 3
-    assert store.searches[0]["k"] == 3
+    assert store.searches[0]["k"] == 12  # no version: 4 candidates per passage, to drop cross-version duplicates
 
 
 def test_ask_with_an_empty_sources_set_answers_i_dont_know_without_the_model():
@@ -244,3 +279,153 @@ def test_tag_sources_resolves_only_chosen_values():
     assert tags.calls == []
     assert tag_sources(tags, {"module": ["workflow"], "audience": []}) == {"a.md"}
     assert tags.calls == [{"module": ["workflow"]}]
+
+
+def test_known_versions_in_master_order():
+    from types import SimpleNamespace as NS
+
+    from rag.service import known_versions
+
+    class Tags(FakeTagLists):
+        def categories(self):
+            return [NS(key="product", values=[NS(code="x")]),
+                    NS(key="version", values=[NS(code="16.10"), NS(code="16.9"), NS(code="20.2")])]
+
+    assert known_versions(Tags(set())) == ["16.9", "16.10", "20.2"]
+
+
+def test_prepare_changes_uses_documents_dir_and_fingerprint(monkeypatch, tmp_path):
+    from rag.comparison.model import extraction_fingerprint
+
+    settings = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                             "DOCUMENTS_DIR": str(tmp_path), "EXTRACTION_MODEL": "claude-test"})
+    seen = {}
+
+    def fake_prepare(documents_dir, store, extractor, extracted_with, known, progress=None, sources=None):
+        seen.update(dir=documents_dir, store=store, extractor=extractor, with_=extracted_with, known=known,
+                    progress=progress, sources=sources)
+        return ["result"]
+
+    monkeypatch.setattr(service, "prepare", fake_prepare)
+    store, extractor, progress = object(), object(), print
+    assert service.prepare_changes(settings, store, extractor, ["16.9", "16.10"], progress) == ["result"]
+    assert seen == {"dir": tmp_path, "store": store, "extractor": extractor,
+                    "with_": extraction_fingerprint("claude-test"), "known": {"16.9", "16.10"},
+                    "progress": progress, "sources": None}
+    service.prepare_changes(settings, store, extractor, [], sources=["a.pdf"])
+    assert seen["sources"] == {"a.pdf"}
+
+
+def test_build_change_store_creates_tables(monkeypatch):
+    created = []
+
+    class FakeChangeStore:
+        def __init__(self, url):
+            self.url = url
+
+        def create_tables(self):
+            created.append(self.url)
+
+    monkeypatch.setattr(service, "ChangeStore", FakeChangeStore)
+    assert service.build_change_store(SETTINGS).url == SETTINGS.database_url
+    assert created == [SETTINGS.database_url]
+
+
+def _comparison_store():
+    from rag.comparison.model import ChangeRow, PlatformRow
+
+    def change(kind, version, subject, removed_in=None):
+        return ChangeRow(f"content-management/{version}/release-notes/n.pdf", "content-management", version, kind,
+                         "C", "Search", subject, f"{subject}.", 2, "quote", None, removed_in)
+
+    class FakeChangeStore:
+        def __init__(self):
+            self.asked = []
+
+        def prepared_versions(self, product):
+            self.asked.append(("prepared", product))
+            return {"22.4", "24.4"}
+
+        def changes(self, product):
+            self.asked.append(("changes", product))
+            return [change("new", "22.4", "Facets"), change("discontinued", "24.4", "Old search", "24.4"),
+                    change("new", "16.2", "Before the range")]
+
+        def platforms(self, product, version):
+            self.asked.append(("platforms", product, version))
+            return [PlatformRow(f"content-management/{version}/release-notes/n.pdf", product, version, "database",
+                                "SQL Server", "2016" if version == "16.2" else "2022", "", 9)]
+
+    return FakeChangeStore()
+
+
+class _RaisingModel(FakeListChatModel):
+    def _call(self, *args, **kwargs):
+        raise AssertionError("the model should not be called")
+
+
+def test_compare_skips_model_for_ollama():
+    from rag.comparison.question import ComparisonQuery
+
+    store = _comparison_store()
+    services = Services(settings=SETTINGS, store=FakeStore(), chat_model=_RaisingModel(responses=["x"]))
+    query = ComparisonQuery(low="16.2", high="24.4", topic="", only=None)
+    result, coverage = service.compare(services, store, query, "content-management",
+                                       ["24.4", "16.2", "20.2", "22.4", "23.4"], present_notes={"22.4", "23.4", "24.4"},
+                                       pending_versions={"24.4"})
+    assert coverage.versions == ["20.2", "22.4", "23.4", "24.4"]
+    assert coverage.prepared == ["22.4", "24.4"]
+    assert coverage.missing_notes == ["20.2"] and coverage.not_prepared == ["23.4"] and coverage.pending == ["24.4"]
+    assert result.text.startswith("Covers 4 releases after 16.2 up to 24.4; no release notes: 20.2; "
+                                  "not prepared yet: 23.4; re-extraction pending: 24.4")
+    assert "## Removed" in result.text and "- Old search: Old search. (24.4) [1]" in result.text
+    assert "Before the range" not in result.text
+    assert [d.metadata["version"] for d in result.sources] == ["24.4", "22.4"]
+    assert ("platforms", "content-management", "16.2") in store.asked
+    assert ("platforms", "content-management", "24.4") in store.asked
+
+
+def test_compare_writes_with_the_model_for_anthropic():
+    from rag.comparison.question import ComparisonQuery
+
+    settings = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                             "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"})
+    services = Services(settings=settings, store=FakeStore(), chat_model=_RaisingModel(responses=["x"]),
+                        comparison_model=FakeListChatModel(responses=["Facets were added [2]."]))
+    query = ComparisonQuery(low="16.2", high="24.4", topic="", only=None)
+    result, _ = service.compare(services, _comparison_store(), query, "content-management",
+                                ["16.2", "22.4", "24.4"], present_notes={"22.4", "24.4"}, pending_versions=set())
+    assert result.text.endswith("Facets were added [1].")
+    assert [d.metadata["version"] for d in result.sources] == ["22.4"]
+    assert len(result.retrieved) == 2
+
+
+def test_compare_with_nothing_prepared_reads_no_changes():
+    from rag.comparison.answer import NOTHING_PREPARED
+    from rag.comparison.question import ComparisonQuery
+
+    store = _comparison_store()
+    services = Services(settings=SETTINGS, store=FakeStore(), chat_model=_RaisingModel(responses=["x"]))
+    query = ComparisonQuery(low="16.2", high="20.2", topic="", only=None)
+    result, coverage = service.compare(services, store, query, "content-management", ["16.2", "20.2"],
+                                       present_notes={"20.2"}, pending_versions=set())
+    assert result.text == NOTHING_PREPARED and coverage.not_prepared == ["20.2"]
+    assert [a[0] for a in store.asked] == ["prepared"]
+
+
+def test_release_note_versions_from_the_library_records():
+    from types import SimpleNamespace as Doc
+
+    def doc(version, doc_type="release-notes", product="content-management", file_hash="h"):
+        return Doc(source=f"{product}/{version}/{doc_type}/n.pdf", product=product, version=version,
+                   doc_type=doc_type, file_hash=file_hash)
+
+    documents = [doc("23.4"), doc("24.4", file_hash="new"), doc("16.2", "cs-release-notes"), doc("25.1"),
+                 doc("24.1", "admin-guide"), doc("26.1", product="other")]
+    prepared = {"content-management/23.4/release-notes/n.pdf": ("h", "now"),
+                "content-management/24.4/release-notes/n.pdf": ("old", "now"),  # file changed
+                "content-management/16.2/cs-release-notes/n.pdf": ("h", "before"),  # older settings
+                "content-management/22.1/release-notes/n.pdf": ("h", "before")}  # no longer in the library
+    present, pending = service.release_note_versions(documents, prepared, "now", "content-management")
+    assert present == {"23.4", "24.4", "16.2", "16.4", "16.6", "16.7", "25.1"}
+    assert pending == {"24.4", "16.2", "16.4", "16.6", "16.7"}

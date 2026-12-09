@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { DEFAULT_TOP_K, type ChatRequest, type ChatResponse, type TagCategory } from "../../api/types";
 import { ElapsedTimer } from "../../components/ElapsedTimer";
 import { ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { CheckIcon, CopyIcon, InfoIcon, RetryIcon, SparkIcon } from "../../components/Icons";
 import { findCategory, labelFor } from "../tags/useTags";
-import { citedNumbers, splitCitations } from "./citations";
+import { answerBlocks } from "./answerBlocks";
+import { citedNumbers, splitCitations, type AnswerPart } from "./citations";
 import { previewElementId, revealSource, SourceList } from "./SourceList";
 
 export type Turn = { id: number; request: ChatRequest; startedAt: number } & (
@@ -23,9 +24,13 @@ interface Props {
   canRetry: boolean;
 }
 
-/** The search scope a question was asked with, as chips, with the master lists' labels. */
-function scopeChips(request: ChatRequest, categories: TagCategory[]): string[] {
+/** The search scope a question was asked with, as chips, with the master lists' labels. A version comparison uses
+ * only the product filter and reads the prepared release-note changes, so it shows just those. */
+function scopeChips(request: ChatRequest, categories: TagCategory[], comparison: boolean): string[] {
   const label = (key: string, code: string) => labelFor(categories, key, code);
+  if (comparison) {
+    return [...(request.product ? [`product ${label("product", request.product)}`] : []), "release notes"];
+  }
   const chips = [
     request.product && `product ${label("product", request.product)}`,
     request.version && `version ${label("version", request.version)}`,
@@ -45,6 +50,7 @@ export function turnElementId(id: number): string {
 
 /** One question and what came back for it: waiting, an answer with sources, an error, or cancelled. */
 export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }: Props) {
+  const comparison = turn.status === "answered" && Boolean(turn.response.comparison);
   const retry = (
     <button type="button" className="button button-ghost" onClick={() => onRetry(turn.request)} disabled={!canRetry}>
       <RetryIcon />
@@ -57,7 +63,7 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
       <header className="turn-head">
         <h2 className="turn-question">{turn.request.question}</h2>
         <ul className="scope" aria-label="Search scope">
-          {scopeChips(turn.request, categories).map((chip) => (
+          {scopeChips(turn.request, categories, comparison).map((chip) => (
             <li key={chip} className="tag">
               {chip}
             </li>
@@ -89,7 +95,9 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
         </div>
       )}
 
-      {turn.status === "answered" && <Answer turnId={turn.id} response={turn.response} />}
+      {turn.status === "answered" && (
+        <Answer turnId={turn.id} response={turn.response} versionChosen={Boolean(turn.request.version)} />
+      )}
 
       {turn.status === "failed" && (
         <div className="turn-problem">
@@ -133,12 +141,28 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function Answer({ turnId, response }: { turnId: number; response: ChatResponse }) {
+/** With no version chosen, which versions the passages came from: guides repeat across versions but some facts (a
+ * planned removal date, supported platforms) differ, so the reader should know the answer may combine them. */
+function versionHint(response: ChatResponse): string | null {
+  if (response.comparison) return null;
+  const versions = [...new Set(response.sources.map((source) => source.version).filter((v): v is string => !!v))].sort(
+    (a, b) => a.localeCompare(b, undefined, { numeric: true }),
+  );
+  if (versions.length === 0) return null;
+  if (versions.length === 1) return `No version selected: these passages are all from ${versions[0]}.`;
+  const list = `${versions.slice(0, -1).join(", ")} and ${versions[versions.length - 1]}`;
+  return `No version selected: these passages come from ${list}. Choose a version for exact facts.`;
+}
+
+function Answer({ turnId, response, versionChosen }: { turnId: number; response: ChatResponse; versionChosen: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [revealRequest, setRevealRequest] = useState(0); // counts selections, so each one scrolls and focuses
   // Citations map to the numbers the API gave the sources (they match the [n] in the prompt), not to list positions.
   const sourceNumbers = useMemo(() => new Set(response.sources.map((source) => source.number)), [response.sources]);
-  const parts = useMemo(() => splitCitations(response.answer, sourceNumbers), [response.answer, sourceNumbers]);
+  const blocks = useMemo(
+    () => answerBlocks(response.answer).map((block) => ({ ...block, parts: splitCitations(block.text, sourceNumbers) })),
+    [response.answer, sourceNumbers],
+  );
   const cited = useMemo(() => citedNumbers(response.answer, sourceNumbers), [response.answer, sourceNumbers]);
   const fileNames = useMemo(
     () => new Map(response.sources.map((source) => [source.number, source.source?.split("/").pop() ?? ""])),
@@ -150,8 +174,12 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
     if (revealRequest > 0 && selected !== null) revealSource(turnId, selected);
   }, [revealRequest, selected, turnId]);
 
+  const hint = versionChosen ? null : versionHint(response);
   const seconds = (response.elapsed_ms / 1000).toFixed(1);
-  const meta = `Answered by ${response.model} in ${seconds} s`;
+  const meta =
+    response.model_used === false
+      ? `From the prepared release-note changes (no model call) in ${seconds} s`
+      : `Answered by ${response.model} in ${seconds} s`;
 
   if (response.no_answer) {
     return (
@@ -175,6 +203,48 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
     setRevealRequest((n) => n + 1); // reveal even when the same source is chosen again
   };
 
+  const renderParts = (parts: AnswerPart[]) =>
+    parts.map((part, index) =>
+      "cite" in part ? (
+        <button
+          key={index}
+          type="button"
+          className={part.cite === selected ? "cite cite-active" : "cite"}
+          onClick={() => select(part.cite)}
+          aria-label={`Show source ${part.cite}`}
+          aria-controls={previewElementId(turnId)}
+          title={fileNames.get(part.cite)}
+        >
+          <span className="cite-bracket">[</span>
+          {part.cite}
+          <span className="cite-bracket">]</span>
+        </button>
+      ) : (
+        <span key={index}>{part.text}</span>
+      ),
+    );
+
+  // Headings, list items (consecutive ones share one <ul>) and paragraphs, each through the citation buttons.
+  const renderBlocks = () => {
+    const out: ReactNode[] = [];
+    let items: ReactNode[] = [];
+    const flushItems = () => {
+      if (items.length) out.push(<ul key={`ul-${out.length}`} className="answer-list">{items}</ul>);
+      items = [];
+    };
+    blocks.forEach((block, index) => {
+      if (block.kind === "item") {
+        items.push(<li key={index}>{renderParts(block.parts)}</li>);
+        return;
+      }
+      flushItems();
+      if (block.kind === "heading") out.push(<h4 key={index} className="answer-heading">{renderParts(block.parts)}</h4>);
+      else out.push(<p key={index} className="answer-text">{renderParts(block.parts)}</p>);
+    });
+    flushItems();
+    return out;
+  };
+
   return (
     <>
       {response.sources.length > 0 && (
@@ -193,27 +263,16 @@ function Answer({ turnId, response }: { turnId: number; response: ChatResponse }
             Answer
           </h3>
         </div>
-        <p className="answer-text">
-          {parts.map((part, index) =>
-            "cite" in part ? (
-              <button
-                key={index}
-                type="button"
-                className={part.cite === selected ? "cite cite-active" : "cite"}
-                onClick={() => select(part.cite)}
-                aria-label={`Show source ${part.cite}`}
-                aria-controls={previewElementId(turnId)}
-                title={fileNames.get(part.cite)}
-              >
-                <span className="cite-bracket">[</span>
-                {part.cite}
-                <span className="cite-bracket">]</span>
-              </button>
-            ) : (
-              <span key={index}>{part.text}</span>
-            ),
-          )}
-        </p>
+        {response.comparison && (
+          <p className="hint answer-scope">
+            Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}
+            {response.comparison.versions_covered.length === 1 ? "release" : "releases"})
+            {response.comparison.versions_missing.length > 0 &&
+              `, ${response.comparison.versions_missing.length} not covered`}
+          </p>
+        )}
+        {renderBlocks()}
+        {hint && <p className="hint answer-scope">{hint}</p>}
         <footer className="answer-foot">
           <span className="answer-meta">{meta}</span>
           <CopyButton text={response.answer} />

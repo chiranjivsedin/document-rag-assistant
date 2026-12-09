@@ -502,4 +502,160 @@ describe("ChatPage: filters from the master lists", () => {
     await screen.findByText(/See also/);
     expect(requests).toEqual([{ question: "Q?", k: 3 }]);
   });
+
+  it("renders a plain one-paragraph answer unchanged", async () => {
+    answer(ANSWERED);
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("Q?");
+    await screen.findByText(/See also/);
+    const text = container.querySelector("p.answer-text");
+    expect(text?.textContent).toBe("Classic Desktop is deprecated [1]. Use Acme Web instead [1][2]. See also [7].");
+    expect(within(text as HTMLElement).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Show source 1",
+      "Show source 1",
+      "Show source 2",
+    ]);
+    expect(container.querySelectorAll("h4, .answer ul")).toHaveLength(0);
+    expect(screen.queryByText(/^Compared /)).toBeNull();
+  });
+
+  const COMPARISON: ChatResponse = {
+    ...ANSWERED,
+    answer:
+      "## Removed\n- Classic Desktop was removed [1]\n## New and changed: Search\n- Faster search [2]\nOverall note.",
+    sources: ANSWERED.sources.map((source) => ({ ...source, distance: null })),
+    comparison: {
+      from: "16.2",
+      to: "24.4",
+      versions_covered: Array.from({ length: 22 }, (_, i) => `v${i}`),
+      versions_missing: [],
+    },
+  };
+
+  it('shows "Compared 16.2 → 24.4 (22 releases)" in the scope line', async () => {
+    answer(COMPARISON);
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText("Compared 16.2 → 24.4 (22 releases)");
+    expect(screen.getByRole("heading", { level: 4, name: "Removed" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 4, name: "New and changed: Search" })).toBeTruthy();
+    const items = container.querySelectorAll(".answer ul li");
+    expect(items).toHaveLength(2);
+    expect(within(items[0] as HTMLElement).getByRole("button", { name: "Show source 1" })).toBeTruthy();
+    expect(screen.getByText("Overall note.")).toBeTruthy();
+  });
+
+  it("shows only what a comparison used: the release notes, no top-k chip", async () => {
+    answer(COMPARISON);
+    render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText(/Compared 16.2/);
+    expect(scopeChips()).toEqual(["release notes"]);
+    expect(screen.getByText("Answered by gemma3:4b in 18.4 s")).toBeTruthy(); // written by the model
+  });
+
+  it("says no model was called when the comparison was listed from the prepared changes", async () => {
+    answer({ ...COMPARISON, model_used: false, elapsed_ms: 1000 });
+    render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText("From the prepared release-note changes (no model call) in 1.0 s");
+    expect(screen.queryByText(/Answered by/)).toBeNull();
+  });
+
+  it("hides distance when it is null", async () => {
+    answer(COMPARISON);
+    render(<ChatPage />, { wrapper });
+    const user = await ask("What changed?");
+    await screen.findByText(/Compared 16.2/);
+    await user.click(within(sourceCards()[0]).getByRole("button"));
+    expect(previewTags()).toEqual(["acme-dms", "version 1.0", "deprecated-features", "cited"]);
+  });
+
+  it("renders each paragraph of a plain answer as its own answer-text block", async () => {
+    answer({ ...ANSWERED, answer: "First paragraph [1].\n\nSecond paragraph [2]." });
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("Q?");
+    await screen.findByText(/Second paragraph/);
+    const paragraphs = container.querySelectorAll("p.answer-text");
+    expect(Array.from(paragraphs).map((p) => p.textContent)).toEqual(["First paragraph [1].", "Second paragraph [2]."]);
+  });
+
+  it("says (1 release) and counts releases without notes", async () => {
+    answer({
+      ...COMPARISON,
+      comparison: { from: "24.1", to: "24.2", versions_covered: ["24.2"], versions_missing: ["24.1", "x", "y"] },
+    });
+    render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText("Compared 24.1 → 24.2 (1 release), 3 not covered");
+  });
+});
+
+describe("ChatPage, the version hint", () => {
+  const COMPARISON: ChatResponse = {
+    ...ANSWERED,
+    sources: ANSWERED.sources.map((source) => ({ ...source, distance: null })),
+    comparison: { from: "16.2", to: "24.4", versions_covered: ["24.4"], versions_missing: [] },
+  };
+  const fromVersions = (...versions: string[]): ChatResponse => ({
+    ...ANSWERED,
+    sources: ANSWERED.sources.map((source, index) => ({ ...source, version: versions[index] ?? versions[0] })),
+  });
+
+  it("names the versions an answer without a chosen version drew on, newest last", async () => {
+    answer(fromVersions("24.4", "9.4", "16.2"));
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText(
+      "No version selected: these passages come from 9.4, 16.2 and 24.4. Choose a version for exact facts.",
+    );
+  });
+
+  it("says when every passage is from one version", async () => {
+    answer(fromVersions("26.4", "26.4", "26.4"));
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText("No version selected: these passages are all from 26.4.");
+  });
+
+  it("stays out of the way when a version was chosen", async () => {
+    answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?", { version: "1.0" });
+    await screen.findByText("Answered by gemma3:4b in 18.4 s");
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+  });
+
+  it("is not shown for a version comparison or a no-answer reply", async () => {
+    answer(COMPARISON);
+    const { unmount } = render(<ChatPage />, { wrapper });
+    await ask("What changed?");
+    await screen.findByText(/Compared 16.2/);
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+    unmount();
+
+    answer({ answer: NO_ANSWER, no_answer: true, sources: [], model: "gemma3:4b", elapsed_ms: 900 });
+    render(<ChatPage />, { wrapper });
+    await ask("Unrelated?");
+    await screen.findByText("No answer found in the documents.");
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+  });
+});
+
+describe("ChatPage, the AI notice", () => {
+  const NOTICE =
+    "Answers are written by AI from your indexed documents and can be wrong. Open the cited passage before you rely on one.";
+
+  it("is shown under the question box before anything is asked", () => {
+    render(<ChatPage />, { wrapper });
+    expect(screen.getByText(NOTICE)).toBeTruthy();
+  });
+
+  it("stays under the question box during a conversation", async () => {
+    answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText("Answered by gemma3:4b in 18.4 s");
+    expect(screen.getAllByText(NOTICE)).toHaveLength(1);
+  });
 });

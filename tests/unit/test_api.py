@@ -118,6 +118,7 @@ def test_exposed_endpoints(client):
         "/documents", "/documents/{document_id}", "/documents/{document_id}/file",
         "/documents/{document_id}/tags",
         "/tags", "/tags/categories", "/tags/categories/{key}/values", "/tags/values/{value_id}",
+        "/comparison/status", "/comparison/prepare", "/comparison/prepare/{job_id}",
     }
     assert client.get("/docs").status_code == 200
 
@@ -164,6 +165,7 @@ def test_chat_returns_answer_and_numbered_sources(checks):
     assert body["answer"] == "Classic Desktop is deprecated [1]."
     assert body["no_answer"] is False
     assert body["model"] == "gemma3:4b"
+    assert body["model_used"] is True
     assert isinstance(body["elapsed_ms"], int) and body["elapsed_ms"] >= 0
     assert body["sources"] == [
         {"number": 1, "source": "acme/1.0/deprecated-features/list.pdf", "product": "acme", "version": "1.0",
@@ -172,7 +174,7 @@ def test_chat_returns_answer_and_numbered_sources(checks):
         {"number": 2, "source": "acme/1.0/release-notes/notes.md", "product": "acme", "version": "1.0",
          "doc_type": "release-notes", "page": None, "distance": 0.4, "excerpt": "Use Acme Web instead."},
     ]
-    # no k sent: DEFAULT_K (3) passages, and 4 candidates per passage to keep places for release notes
+    # no k sent: DEFAULT_K (3) passages; no version, so 4 candidates each, to drop cross-version duplicates
     assert store.searches == [{"query": "What is deprecated?", "k": 12, "filter": None}]
     assert checks.calls == [(SETTINGS, True)]
 
@@ -182,7 +184,7 @@ def test_chat_passes_filters_and_k(checks):
     response = client.post("/chat", json={"question": "  What is deprecated?  ", "product": " acme ",
                                           "version": "1.0", "k": 1})
     assert response.status_code == 200
-    assert store.searches == [{"query": "What is deprecated?", "k": 4, "filter": {"version": "1.0", "product": "acme"}}]
+    assert store.searches == [{"query": "What is deprecated?", "k": 1, "filter": {"version": "1.0", "product": "acme"}}]
     assert len(response.json()["sources"]) == 1  # k is still the number of sources
 
 
@@ -707,3 +709,213 @@ def test_question_log_records_doc_type_and_tags_from_chat(checks, module_tags, t
     client.post("/chat", json={"question": "Q?", "doc_type": "release-notes", "tags": {"module": ["workflow"]}})
     [logged] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert logged["doc_type"] == "release-notes" and logged["tags"] == {"module": ["workflow"]}
+
+
+# --- POST /chat: version comparisons ------------------------------------------------------------
+
+CM = "content-management"
+COMPARE = "What changed between 22.4 and 24.4?"
+# Every release after 22.4 up to 24.4 in the seeded master list.
+RANGE = ["23.1", "23.2", "23.3", "23.4", "24.1", "24.2", "24.3", "24.4"]
+
+
+def note_source(version, product=CM):
+    return f"{product}/{version}/release-notes/notes.pdf"
+
+
+def change_row(kind, version, subject, quote, page=4, removed_in=None):
+    from rag.comparison.model import ChangeRow
+
+    return ChangeRow(note_source(version), CM, version, kind, "Core", "Search", subject, f"{subject} summary.", page,
+                     quote, None, removed_in)
+
+
+ROWS = [change_row("new", "23.4", "Facets", "Search results can be narrowed with facets."),
+        change_row("discontinued", "24.4", "Old search", "The old search is removed.", page=9, removed_in="24.4")]
+
+
+class FakeChangeStore:
+    """The read side of rag.comparison.store.ChangeStore, in memory. `files` = prepared_files() (source ->
+    (file_hash, extracted_with)); `asked` records each call; `fail_on` makes a method raise."""
+
+    def __init__(self, rows=(), files=None):
+        self.rows = list(rows)
+        self.files = dict(files or {})
+        self.asked = []
+        self.fail_on = {}
+
+    def _call(self, name, *args):
+        self.asked.append((name, *args))
+        if name in self.fail_on:
+            raise self.fail_on[name]
+
+    def prepared_versions(self, product):
+        self._call("prepared_versions", product)
+        return {r.version for r in self.rows if r.product == product}
+
+    def changes(self, product):
+        self._call("changes", product)
+        return [r for r in self.rows if r.product == product]
+
+    def platforms(self, product, version):
+        self._call("platforms", product, version)
+        return []
+
+    def prepared_files(self):
+        self._call("prepared_files")
+        return dict(self.files)
+
+
+class NoModel(FakeListChatModel):
+    def _call(self, *args, **kwargs):
+        raise AssertionError("with LLM_PROVIDER=ollama a comparison never calls the model")
+
+
+def comparison_client(tmp_path, fake_tags, fake_repository, fake_index, change_store, notes=("23.4", "24.1", "24.4"),
+                      hashes=None, settings=SETTINGS, reply=None):
+    """Release notes for `notes` in the library, with file hash "a" * 64 unless `hashes` (version -> hash) says
+    otherwise. The chat model fails if called, unless a `reply` is given."""
+    from rag.dms.library import DocumentLibrary
+    from rag.dms.repository import NewDocument
+    from rag.dms.storage import DocumentStorage
+
+    for version in notes:
+        fake_repository.add(NewDocument(
+            source=note_source(version), filename="notes.pdf", content_type="application/pdf", size_bytes=1,
+            file_hash=(hashes or {}).get(version, "a" * 64), product=CM, version=version, doc_type="release-notes"))
+    library = DocumentLibrary(DocumentStorage(tmp_path, max_bytes=1024), fake_repository, fake_index.access())
+    store = FakeStore(list(PASSAGES))
+    model = FakeListChatModel(responses=[reply]) if reply else NoModel(responses=["x"])
+    services = Services(settings=settings, store=store, chat_model=model)
+    app = api.create_app(settings, services=services, library=library, tags=fake_tags, change_store=change_store)
+    return TestClient(app, raise_server_exceptions=False), store
+
+
+def test_chat_comparison_returns_comparison_and_cited_sources(checks, tmp_path, fake_tags, fake_repository,
+                                                              fake_index):
+    changes = FakeChangeStore(ROWS)
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    response = client.post("/chat", json={"question": "What changed between 24.4 and 22.4?"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["comparison"] == {"from": "22.4", "to": "24.4", "versions_covered": ["23.4", "24.4"],
+                                  "versions_missing": ["23.1", "23.2", "23.3", "24.1", "24.2", "24.3"]}
+    assert body["answer"].startswith("Covers 8 releases after 22.4 up to 24.4; no release notes: 23.1, 23.2, 23.3, "
+                                     "24.2, 24.3; not prepared yet: 24.1\n")
+    assert body["no_answer"] is False
+    assert body["sources"] == [  # removed first, then new: numbered as the answer cites them
+        {"number": 1, "source": note_source("24.4"), "product": CM, "version": "24.4", "doc_type": "release-notes",
+         "page": 9, "distance": None, "excerpt": "The old search is removed."},
+        {"number": 2, "source": note_source("23.4"), "product": CM, "version": "23.4", "doc_type": "release-notes",
+         "page": 4, "distance": None, "excerpt": "Search results can be narrowed with facets."},
+    ]
+    assert "[1]" in body["answer"] and "[2]" in body["answer"]
+    assert body["model_used"] is False  # with Ollama the changes are listed, not written by the model
+    assert store.searches == []  # no passage search
+    assert ("changes", CM) in changes.asked  # product filter not given: content-management
+
+
+def test_chat_comparison_ignores_version_filter(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, FakeChangeStore(ROWS))
+    plain = client.post("/chat", json={"question": COMPARE}).json()
+    filtered = client.post("/chat", json={"question": COMPARE, "version": "16.2", "doc_type": "admin-guide",
+                                          "tags": {"module": ["workflow"]}})
+    assert filtered.status_code == 200
+    assert filtered.json()["comparison"] == plain["comparison"]
+    assert filtered.json()["sources"] == plain["sources"]
+    assert store.searches == []
+
+
+def test_chat_comparison_honours_the_product_filter(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    changes = FakeChangeStore(ROWS)
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    body = client.post("/chat", json={"question": COMPARE, "product": " acme "}).json()
+    assert ("prepared_versions", "acme") in changes.asked
+    assert body["comparison"] == {"from": "22.4", "to": "24.4", "versions_covered": [], "versions_missing": RANGE}
+    assert body["sources"] == []
+    assert body["model_used"] is False  # the fixed "nothing prepared" reply
+
+
+def test_chat_comparison_mentions_pending_reextraction(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    from rag.comparison.model import extraction_fingerprint
+
+    current = extraction_fingerprint(SETTINGS.extraction_model)
+    changes = FakeChangeStore(ROWS, files={
+        note_source("23.4"): ("a" * 64, "older-model;extract=v0"),  # prepared with older settings
+        note_source("24.4"): ("a" * 64, current),  # its file has changed since (the library has "b" * 64)
+    })
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes, hashes={"24.4": "b" * 64})
+    body = client.post("/chat", json={"question": COMPARE}).json()
+    assert body["answer"].split("\n")[0].endswith("; re-extraction pending: 23.4, 24.4")
+    assert body["comparison"]["versions_covered"] == ["23.4", "24.4"]  # stale rows are still used
+    assert len(body["sources"]) == 2
+
+
+def test_chat_comparison_with_up_to_date_notes_has_nothing_pending(checks, tmp_path, fake_tags, fake_repository,
+                                                                   fake_index):
+    from rag.comparison.model import extraction_fingerprint
+
+    current = extraction_fingerprint(SETTINGS.extraction_model)
+    changes = FakeChangeStore(ROWS, files={note_source(v): ("a" * 64, current) for v in ("23.4", "24.4")})
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    assert "re-extraction pending" not in client.post("/chat", json={"question": COMPARE}).json()["answer"]
+
+
+def test_chat_single_version_question_unchanged(checks, monkeypatch):
+    def unavailable(settings):
+        raise AssertionError("not needed for an ordinary question")
+
+    monkeypatch.setattr(api, "build_change_store", unavailable)
+    monkeypatch.setattr(api, "build_tags", unavailable)  # nothing in these questions looks like a comparison
+    client, store = make_client()
+    for question in ("What is new in 24.4?", "What is deprecated?"):
+        response = client.post("/chat", json={"question": question, "version": "24.4"})
+        assert response.status_code == 200
+        assert response.json()["comparison"] is None
+        assert response.json()["sources"][0]["distance"] == 0.2134
+    assert len(store.searches) == 2
+
+
+def test_chat_comparison_with_an_unknown_version_is_an_ordinary_question(checks, tmp_path, fake_tags,
+                                                                         fake_repository, fake_index):
+    changes = FakeChangeStore(ROWS)
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes,
+                                      reply="Classic Desktop is deprecated [1].")
+    response = client.post("/chat", json={"question": "What changed between 16.3 and 24.4?"})
+    assert response.status_code == 200
+    assert response.json()["comparison"] is None
+    assert changes.asked == []
+    assert len(store.searches) == 1
+
+
+def test_chat_change_store_is_built_once_on_first_use(checks, tmp_path, fake_tags, fake_repository, fake_index,
+                                                      monkeypatch):
+    builds = []
+    changes = FakeChangeStore(ROWS)
+    monkeypatch.setattr(api, "build_change_store", lambda settings: builds.append(settings) or changes)
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, None)
+    assert builds == []
+    for _ in range(2):
+        assert client.post("/chat", json={"question": COMPARE}).status_code == 200
+    assert builds == [SETTINGS]
+
+
+def test_chat_comparison_store_outage_is_503(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    changes = FakeChangeStore(ROWS)
+    changes.fail_on["changes"] = psycopg.OperationalError("down")
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    assert client.post("/chat", json={"question": COMPARE}).status_code == 503
+
+
+def test_question_log_records_comparison_from_chat(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    log = tmp_path / "questions.jsonl"
+    settings = get_settings({"DATABASE_URL": SETTINGS.database_url, "QUESTION_LOG": str(log)})
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, FakeChangeStore(ROWS),
+                                  settings=settings)
+    body = client.post("/chat", json={"question": COMPARE, "version": "16.2"}).json()
+    [entry] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert entry["comparison"] == {**body["comparison"], "pending": [], "items_given": 2, "items_cited": 2}
+    assert (entry["outcome"], entry["status"], entry["version"], entry["answer"]) == (
+        "answered", 200, "16.2", body["answer"])
+    assert [(p["n"], p["source"], p["distance"], p["cited"]) for p in entry["passages"]] == [
+        (1, note_source("24.4"), None, True), (2, note_source("23.4"), None, True)]

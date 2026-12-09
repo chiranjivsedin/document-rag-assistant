@@ -133,6 +133,83 @@ def test_a_heading_replaces_its_level_and_below():
     assert section_at(headings, text.index("Body")) == "2 About > 2.1 New features"
 
 
+# Shaped like the OpenText Content Management 24.4 guides (pilot of 2026-11-30), wording invented: a table-of-contents
+# page, mostly entries with dot leaders plus a wrapped entry, its title and the page footer; and a chapter that
+# starts with "Chapter N" on one line and its title on the next.
+GUIDE_TOC_PAGE = """Table of Contents
+1 Administering Widgets .........................................................  5
+1.1 Configure Widget Settings .........................................................  6
+1.2 Administering the Widget Scheduler .......................................  11
+1.5 Administering Access to the Widget Scheduler and the Widget Store .. 15
+1.8 Enable messages that report the results of scheduled widget
+updates ............................................................................................  14
+DOC-CODE-01 Example Product iii"""
+GUIDE_CHAPTER_1 = """Chapter 1
+Administering Widgets
+This chapter explains the settings that control how widgets behave."""
+GUIDE_CHAPTER_2 = """Chapter 2
+Installation Requirements
+Before you start, prepare the items in this chapter.
+A Cloud Platform Account
+Sign in to the cloud platform you deploy to."""
+
+
+def test_table_of_contents_pages_are_not_chunked():
+    # Their entries name every topic of the guide, so they matched questions in place of the real passages.
+    chunks = split_documents(pages(GUIDE_TOC_PAGE, GUIDE_CHAPTER_1, first=3), 1000, 0)
+    assert len(chunks) == 1
+    assert "......" not in chunks[0].page_content
+    assert chunks[0].metadata["page"] == 4
+    assert chunks[0].metadata["chunk"] == 0
+
+
+def test_a_page_with_a_few_dot_leaders_among_body_text_is_kept():
+    body = "\n".join(f"Step {i}: enter the value in the field." for i in range(8))
+    form = "Name ..........\nDate ..........\nSignature ..........\n" + body
+    chunks = split_documents(pages(form), 1000, 0)
+    assert len(chunks) == 1 and "Signature" in chunks[0].page_content
+
+
+def test_a_file_of_only_table_of_contents_gives_no_chunks():
+    assert split_documents(pages(GUIDE_TOC_PAGE), 1000, 0) == []
+
+
+def test_a_chapter_heading_on_two_lines_names_its_section():
+    # The Cloud Deployment Guide's requirements were labelled "Section: 1.1 About this guide".
+    headings = find_headings(["1.1 About this guide\nThis guide describes the deployment.", GUIDE_CHAPTER_2])
+    text = "1.1 About this guide\nThis guide describes the deployment.\n" + GUIDE_CHAPTER_2
+    assert section_at(headings, text.index("Sign in to the cloud")) == "2 Installation Requirements"
+
+
+def test_the_first_chapter_heading_starts_the_numbering():
+    headings = find_headings([GUIDE_CHAPTER_1])
+    assert [(numbers, line) for _, numbers, line in headings] == [((1,), "1 Administering Widgets")]
+    assert section_at(headings, GUIDE_CHAPTER_1.index("This chapter explains")) == "1 Administering Widgets"
+
+
+def test_a_chapter_heading_keeps_its_sections_under_it():
+    text = GUIDE_CHAPTER_2 + "\n2.1 Microsoft Azure Installation Requirements\nAn Azure account."
+    headings = find_headings([text])
+    assert section_at(headings, text.index("An Azure account")) == (
+        "2 Installation Requirements > 2.1 Microsoft Azure Installation Requirements")
+
+
+def test_a_repeated_chapter_line_is_not_a_new_heading():
+    # A running header repeats "Chapter 2" on the chapter's later pages; it must not restart the section.
+    text = GUIDE_CHAPTER_2 + "\n2.1 Azure\nBody.\nChapter 2\nInstallation Requirements\nMore body."
+    headings = find_headings([text])
+    assert section_at(headings, text.index("More body")) == "2 Installation Requirements > 2.1 Azure"
+
+
+@pytest.mark.parametrize("lines", [
+    "Chapter 2\nthe following steps.",   # the title must look like one
+    "Chapter 2",                          # nothing after it
+    "See Chapter 2\nInstallation Requirements",
+])
+def test_lines_that_are_not_chapter_headings(lines):
+    assert find_headings([lines]) == []
+
+
 def test_table_of_contents_pages_have_no_headings():
     toc = ("Table of Contents\n1 Overview ....................  9\n2 Upgrade overview ............  11\n"
            "2.1 Upgrade and migration ..........  11\n3.5.4 Upgrade matrices for Documentum Server ... 27")

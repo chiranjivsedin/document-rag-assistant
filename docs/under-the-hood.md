@@ -109,7 +109,7 @@ It parses the question and `--version`, `--product` and `--k`, then runs the hea
   - It orders by cosine distance and takes the top `k` (default 3, `search.DEFAULT_K`: in a live test on the Documentum 23.4 documents, 3 passages instead of 5 made gemma3:4b answer about 40% faster, ~70 s instead of ~110 s on the laptop CPU, with the same or better answers).
 - Each result gets `metadata["distance"]`: 0 means the same meaning, and larger means less related.
 - With hybrid search (`HYBRID_SEARCH`, on by default; `service.find_passages()` passes a `Hybrid` holding the keyword search), it embeds the question once and runs two searches with the same filters, `4 × k` results each: the vector search (`similarity_search_with_score_by_vector()`) and the keyword search (`retrieval/keyword.py`, below). `fuse()` merges the two rankings with Reciprocal Rank Fusion: each chunk scores `1 / (HYBRID_RRF_K + rank)` in each list it is in (rank from 1), and the best total comes first; ties go to the closer chunk. `HYBRID_RRF_K` is 10, not the textbook 60: with lists this short, 60 lets any chunk both searches found, however far down, beat the top hit of either search alone, so a chunk only the keyword search finds could never get in. Each chunk keeps its cosine distance (the keyword search computes it too) and gets `metadata["found_by"]`: `vector`, `keyword` or `both`. Why: vector search alone misses a fact stated in one sentence of a chunk about something else ("DFS is no longer installed with Documentum Server" ranked 85th of about 1,080 chunks by distance) and exact terms such as issue IDs.
-- With a `Preference` (which `service.find_passages()` builds from the settings), it fetches `4 × k` candidates and `choose()` keeps up to `PREFERRED_DOC_TYPE_SLOTS` (default 2) of the `k` places for chunks of `PREFERRED_DOC_TYPE` (default `release-notes`): if fewer are already in the top `k`, the best further ones of that type replace the last others, but only those at most `PREFERRED_DOC_TYPE_MAX_GAP` (default 0.15) further from the question than the closest candidate. The result is still `k` passages, in candidate order (closest first without hybrid search, fused order with it). Why: the 23.4 folder held 25 pages of release notes beside about 440 pages of guides, and for "Which PostgreSQL versions does Documentum support?" all five passages came from the guides while the answer was in the release notes. An empty `PREFERRED_DOC_TYPE` or 0 slots gives the plain top `k`.
+- With a `Preference` (which `service.find_passages()` builds from the settings), it fetches `4 × k` candidates and `choose()` keeps up to `PREFERRED_DOC_TYPE_SLOTS` (default 2) of the `k` places for chunks of `PREFERRED_DOC_TYPE` (e.g. `release-notes`; off by default since the 24.4 guide pilot, where it pushed the guide passage that answered out of the top 3): if fewer are already in the top `k`, the best further ones of that type replace the last others, but only those at most `PREFERRED_DOC_TYPE_MAX_GAP` (default 0.15) further from the question than the closest candidate. The result is still `k` passages, in candidate order (closest first without hybrid search, fused order with it). Why: the 23.4 folder held 25 pages of release notes beside about 440 pages of guides, and for "Which PostgreSQL versions does Documentum support?" all five passages came from the guides while the answer was in the release notes. An empty `PREFERRED_DOC_TYPE` or 0 slots gives the plain top `k`.
 
 ### `retrieval/keyword.py`: finds chunks by their words
 
@@ -284,6 +284,35 @@ POST /tags/categories, POST /tags/categories/{key}/values, PATCH /tags/values/{i
 - **A document's extra tags** are replaced as a whole by `set_document_tags()`: active values of extra categories, one per single-value category; a retired value the document already has may stay.
 - **Chat:** `service.tag_sources()` asks `sources_with_tags()` for the documents having, for every chosen category, one of its codes, and `retrieve()` limits both searches to those `source` paths (the vector store's `$in` filter, the keyword search's `= ANY`), next to the product / version / doc_type equality filters. An empty set answers "I don't know" without searching.
 - **The web app** loads the lists once (`TagsProvider`, `useTags()`), offers only their values in Upload, Documents, Chat and Release notes, and on the Tags screen asks for the admin key once per browser tab (kept in `sessionStorage`, sent only as the `X-Admin-Key` header).
+
+## Workflow 5: Version comparison (`src/rag/comparison/`)
+
+"What changed between 16.2 and 24.4?" can't be answered from three retrieved passages: the answer is spread over dozens of release notes. So the notes are read once, and questions are answered from the stored result.
+
+```
+scripts/extract_changes.py [--only SOURCE] [--limit N] [--yes]   or   POST /comparison/prepare (admin key)
+ ├─ ChangeStore.try_preparation_lock()      store.py     advisory lock: one run at a time across processes, else 409 / exit 1
+ └─ prepare_changes()                       service.py
+     ├─ pending_files()                     extract.py   content-management release-notes + cs-release-notes whose hash or fingerprint differs
+     ├─ 12-page batches → Claude (JSON)     claude.py    streamed, up to 64k output tokens; a cut-off batch is split in halves
+     ├─ parse_batch()                       extract.py   quote (folded) must be on the page, category from the enum, else dropped
+     └─ ChangeStore.replace_file()          store.py     release_changes, platform_support, prepared_files (one transaction per file)
+
+POST /chat  "differences between 16.2 and 24.4"
+ ├─ parse_comparison()                      question.py  two known versions + comparison wording, or "since X"; otherwise ordinary Chat
+ └─ compare()                               service.py
+     ├─ select_items()                      merge.py     rows whose effective version is in (from, to]; repeated notices merged
+     ├─ platform_diff()                     merge.py     no longer / newly supported, from the support matrices
+     ├─ coverage line                       answer.py    releases covered, missing, not prepared, re-extraction pending
+     └─ write_answer()                      answer.py    Claude summarises the numbered items; Ollama: plain grouped list, no model call
+```
+
+- **Extraction costs money, so a person starts it.** The script without `--yes` and the Prepare banner both show the files and an estimated cost first; `--only` and `--limit` let you try one file first. With `--yes` the script prints, per file and in total, the rows stored and dropped and the tokens and dollars used (the Prepare job reports the tokens too). It needs `LLM_PROVIDER=anthropic` and an API key; `EXTRACTION_MODEL` picks the model.
+- **Errors are fixed sentences.** A file's error says what happened ("Claude's answer was cut off, even for a single page", "Claude declined...", "The file has no text...", "...see the server log") and never quotes the exception, because `GET /comparison/status` and the job are open endpoints. If Claude or the database is unreachable, or the API key is rejected, the run stops and the remaining files are "Not attempted", so nothing more is paid for.
+- **Stale rows are still used.** If a file changed or the model settings did, the old rows keep answering and the coverage line says "re-extraction pending", so a settings change never turns every comparison into "no coverage".
+- **Rows count toward the version they name.** A later note saying "removed in 24.2" belongs to 24.2, not to the note's own version; a notice repeated across releases becomes one item with every citation.
+- **Sources are the cited items.** They carry their quote and page, and no distance.
+- **Rough edges.** Platform support names differ between releases, so that section carries a caveat; with Ollama the list is complete but not summarised.
 
 ## Things worth knowing
 

@@ -100,3 +100,32 @@ def test_old_finished_jobs_are_forgotten(monkeypatch):
     running = jobs.start()
     assert [jobs.get(job_id) is not None for job_id in ids] == [False, False, True, True]
     assert jobs.get(running.id).status == "running"  # a running job is never dropped
+
+
+def test_prepare_job_records_progress_and_results():
+    from rag.api.jobs import PrepareJobs
+    from rag.comparison.extract import FileResult
+
+    jobs = PrepareJobs()
+    job = jobs.start()
+    assert (job.status, job.done, job.total, job.results) == ("running", 0, 0, [])
+    jobs.progress(job.id, 1, 3)
+    assert (jobs.get(job.id).done, jobs.get(job.id).total) == (1, 3)
+    assert jobs.running().id == job.id
+    results = [FileResult("a.pdf", 4, 1, 0, None)]
+    jobs.succeed(job.id, results)
+    done = jobs.get(job.id)
+    assert done.status == "succeeded" and done.results == results and done.finished_at is not None
+    assert jobs.running() is None and jobs.last().id == job.id
+
+
+def test_prepare_jobs_allow_one_at_a_time_and_failure_frees_the_slot():
+    from rag.api.jobs import PrepareJobs
+
+    jobs = PrepareJobs()
+    first = jobs.start()
+    with pytest.raises(JobAlreadyRunning):
+        jobs.start()
+    jobs.fail(first.id, "boom")
+    assert jobs.get(first.id).status == "failed" and jobs.get(first.id).error == "boom"
+    assert jobs.start().id != first.id

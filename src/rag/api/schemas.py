@@ -45,8 +45,23 @@ class ChatSource(BaseModel):
     version: str | None
     doc_type: str | None
     page: int | None
-    distance: float = Field(description="Cosine distance to the question: 0 = same meaning, larger = less related")
-    excerpt: str = Field(description="The whole passage given to the model, so the answer can be checked against it")
+    distance: float | None = Field(
+        description="Cosine distance to the question: 0 = same meaning, larger = less related. Null for a version "
+                    "comparison, whose sources are release-note changes, not search results")
+    excerpt: str = Field(description="The whole passage given to the model, so the answer can be checked against it; "
+                                     "for a version comparison, the change's quote from its release note")
+
+
+class ComparisonInfo(BaseModel):
+    """What a version comparison covered: every release after `from` up to and including `to`."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    from_version: str = Field(alias="from")
+    to: str
+    versions_covered: list[str] = Field(description="Releases in the range whose release notes are prepared")
+    versions_missing: list[str] = Field(
+        description="Releases in the range left out: no release note in the library, or not prepared yet")
 
 
 class ChatResponse(BaseModel):
@@ -54,7 +69,13 @@ class ChatResponse(BaseModel):
     no_answer: bool = Field(description="True when the documents don't contain the answer")
     sources: list[ChatSource]  # empty when no_answer is true
     model: str
+    model_used: bool = Field(
+        default=True, description="False when no model wrote the answer: a version comparison listed from its "
+                                  "prepared changes (LLM_PROVIDER=ollama), or its fixed 'not prepared' reply")
     elapsed_ms: int
+    comparison: ComparisonInfo | None = Field(
+        default=None, description="Set when the question compared two versions (answered from the release notes' "
+                                  "extracted changes; the version and document type filters don't apply)")
 
 
 class IngestReportBody(BaseModel):
@@ -186,3 +207,41 @@ class TagValueChange(BaseModel):
     label: str | None = Field(default=None, max_length=200)
     active: bool | None = None
     sort_order: int | None = Field(default=None, ge=0, le=1_000_000)
+
+
+class PendingNote(BaseModel):
+    source: str
+    version: str
+    reason: Literal["new", "changed", "settings"]
+    estimated_cost: float = Field(description="Estimated US dollars to extract this file")
+
+
+class PrepareFileResult(BaseModel):
+    source: str
+    changes: int
+    platforms: int
+    dropped: int
+    error: str | None = Field(description="A fixed sentence (never an exception's text); null when it succeeded")
+    input_tokens: int = Field(description="Claude input tokens used for this file, retries included")
+    output_tokens: int = Field(description="Claude output tokens used for this file, retries included")
+
+
+class PrepareJobResponse(BaseModel):
+    job_id: str
+    status: Literal["running", "succeeded", "failed"]
+    started_at: datetime
+    finished_at: datetime | None
+    done: int
+    total: int
+    results: list[PrepareFileResult]
+    error: str | None = Field(description="Set when status is failed")
+
+
+class ComparisonStatusResponse(BaseModel):
+    pending: list[PendingNote]
+    total_estimated_cost: float
+    last_job: PrepareJobResponse | None
+
+
+class PrepareStarted(BaseModel):
+    job_id: str

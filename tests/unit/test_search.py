@@ -290,3 +290,63 @@ def test_an_empty_sources_set_searches_nothing():
     store, keywords = FakeHybridStore(vector_results(3)), FakeKeywordSearchWithSources([])
     assert retrieve(store, "q", sources=set(), hybrid=Hybrid(keywords)) == []
     assert store.calls == [] and keywords.calls == []
+
+
+# Guides repeat most of their text from release to release: with the whole library loaded and no version chosen,
+# the same passage from 22.4, 24.4 and 26.4 filled the top 3 (full-library test, 2026-12-04).
+
+SESSION = "Section: 3.2 Configuring security parameters\nThe session ends after 30 minutes without a request. " \
+          "An alert appears 3 minutes before it ends, and the setting is made on each instance of a cluster."
+OTHER = "The recycle bin keeps deleted items until they are purged or restored to their original folder."
+
+
+def versioned(text, version, distance, source="guide.pdf"):
+    return Document(page_content=text, metadata={"version": version, "source": f"{version}/{source}"}), distance
+
+
+def test_without_a_version_a_passage_repeated_across_versions_counts_once_as_the_newest():
+    store = FakeStore([versioned(SESSION, "22.4", 0.20), versioned(SESSION, "26.4", 0.21),
+                       versioned(SESSION.replace("Section: 3.2", "Section: 3.4"), "24.4", 0.22),
+                       versioned(OTHER, "24.4", 0.30), versioned("A third passage about workflows.", "24.4", 0.40)])
+    docs = retrieve(store, "q", k=3, dedupe_versions=True)
+    assert [(d.metadata["version"], d.page_content[:12]) for d in docs] == [
+        ("26.4", "Section: 3.2"), ("24.4", OTHER[:12]), ("24.4", "A third pass")]
+    assert docs[0].metadata["distance"] == 0.21  # the newest copy, in the place of the best-ranked one
+    assert store.calls[0]["k"] == 12  # more candidates, so k different passages remain
+
+
+def test_passages_that_only_share_some_words_are_both_kept():
+    shorter = SESSION.split(". An alert")[0] + ". Users are signed out and must sign in again with their password."
+    docs = retrieve(FakeStore([versioned(SESSION, "22.4", 0.2), versioned(shorter, "24.4", 0.3)]), "q",
+                    dedupe_versions=True)
+    assert len(docs) == 2
+
+
+def test_copies_within_one_version_are_left_alone():
+    docs = retrieve(FakeStore([versioned(SESSION, "24.4", 0.2, "a.pdf"), versioned(SESSION, "24.4", 0.3, "b.pdf")]),
+                    "q", dedupe_versions=True)
+    assert len(docs) == 2
+
+
+def test_with_a_version_chosen_nothing_changes():
+    store = FakeStore([versioned(SESSION, "24.4", 0.2)])
+    retrieve(store, "q", k=3, version="24.4", dedupe_versions=True)
+    assert store.calls[0]["k"] == 3  # all passages are one version: no duplicates to drop, no extra candidates
+
+
+def test_versions_compare_as_numbers():
+    docs = retrieve(FakeStore([versioned(SESSION, "9.4", 0.2), versioned(SESSION, "16.2", 0.3)]), "q",
+                    dedupe_versions=True)
+    assert [d.metadata["version"] for d in docs] == ["16.2"]
+
+
+def test_duplicates_are_kept_unless_asked():
+    docs = retrieve(FakeStore([versioned(SESSION, "22.4", 0.2), versioned(SESSION, "26.4", 0.3)]), "q")
+    assert len(docs) == 2
+
+
+
+def test_near_identical_passages_of_different_products_are_both_kept():
+    a, b = versioned(SESSION, "23.4", 0.2), versioned(SESSION, "24.4", 0.3)
+    a[0].metadata["product"], b[0].metadata["product"] = "acme-dms", "acme-capture"
+    assert len(retrieve(FakeStore([a, b]), "q", dedupe_versions=True)) == 2

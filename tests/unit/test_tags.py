@@ -30,7 +30,8 @@ def test_seed_holds_exactly_the_agreed_values():
     assert all(code == label for code, label in SEED_VALUES["version"])
     assert SEED_VALUES["product"] == [("content-management", "Content Management")]
     assert [code for code, _ in SEED_VALUES["doc_type"]] == [
-        "release-notes", "installation-guide", "upgrade-guide", "admin-guide"]
+        "release-notes", "installation-guide", "upgrade-guide", "admin-guide", "cs-release-notes",
+        "user-guide", "config-guide", "deployment-guide", "security-guide"]  # the guide types of the OpenText library
     for values in SEED_VALUES.values():  # every seed code is a valid folder name
         assert all(check_code(code) == code for code, _ in values)
 

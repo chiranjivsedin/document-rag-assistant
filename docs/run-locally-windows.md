@@ -2,7 +2,7 @@
 
 A step-by-step guide to running the local RAG prototype (branch `integration`) by hand, with what each command does: the command-line scripts, the HTTP API and the web app. For how the pieces fit together, see [langchain-ollama-rag-architecture.md](langchain-ollama-rag-architecture.md).
 
-Commands are written for **PowerShell**. Steps 1–4 are one-time setup; after that you only need steps 5–12.
+Commands are written for **PowerShell**. Steps 1–4 are one-time setup; after that you only need steps 5–13.
 
 ## Before you start: four programs
 
@@ -86,7 +86,7 @@ Put files in `documents\<product>\<version>\<doc_type>\`, for example:
 documents\documentum\16.2\release-notes\notes.pdf
 ```
 
-- The folder names become the product, version and document type, which you can filter by when asking. Folder names that are codes in the tag lists (for example `content-management.4elease-notes`) show with their labels; others still work and are marked "not in master list".
+- The folder names become the product, version and document type, which you can filter by when asking. Folder names that are codes in the tag lists (for example `content-management\24.4\release-notes`) show with their labels; others still work and are marked "not in master list".
 - Supported files: PDF (with selectable text), `.md` and `.txt`. Scanned PDFs without a text layer are skipped.
 - `documents/` is git-ignored, so client files never get committed. Three fictional "Acme DMS" sample files (versions 1.0 and 2.0) may already be there for testing.
 
@@ -155,7 +155,7 @@ Invoke-RestMethod -Method Delete "http://127.0.0.1:8000/documents/<id from the l
 - **`/documents/ingest`** always indexes `DOCUMENTS_DIR`; it doesn't take a folder from the request. It answers straight away with a `job_id`. Checking that job shows `running`, then `succeeded` with the same counts `ingest.py` prints, or `failed` with a reason. Only one job runs at a time: starting a second one returns an error naming the running job.
 - **Job history is kept in memory only.** After you stop or restart the server, old job ids are unknown (404), and a job that was running when you stopped it never finishes. Files it had already indexed stay indexed; run ingestion again to finish the rest. (Documents that job was indexing show as *pending* again once the server is back.)
 - **`/documents`** is the document library. An upload takes a `.pdf`, `.md` or `.txt` file of up to 50 MB (`MAX_UPLOAD_MB` in `.env`) with a product, version and document type from the tag lists (`/tags`), stores it at `documents\<product>\<version>\<doc_type>\` and starts indexing it when it can. `GET /documents/{id}/file` returns the original (`?download=true` to save it). Deleting removes the file, its passages and its record, and is refused while indexing runs. The full list of rules and errors is in the [architecture guide](langchain-ollama-rag-architecture.md#76-document-library).
-- **Errors** come back as `{"detail": "..."}` and PowerShell shows them in red: 422 for a bad request (for example `k` above 20), 503 when Ollama or the database is down (same messages as step 10 below), 502 when the model itself fails (for example not enough memory), 500 for anything unexpected.
+- **Errors** come back as `{"detail": "..."}` and PowerShell shows them in red: 422 for a bad request (for example `k` above 20), 503 when Ollama or the database is down (same messages as step 11 below), 502 when the model itself fails (for example not enough memory), 500 for anything unexpected.
 
 ## 9. Run the web app (optional)
 
@@ -197,7 +197,38 @@ $env:FRONTEND_DIST = "frontend\dist"
 - `$env:FRONTEND_DIST` lasts only for this PowerShell window. Remove it with `Remove-Item Env:FRONTEND_DIST`, or put `FRONTEND_DIST=frontend/dist` in `.env` instead.
 - If the folder has no `index.html`, the API refuses to start and says how to fix it.
 
-## 10. If something isn't running
+## 10. Compare versions (optional)
+
+Chat can answer "What changed between 16.2 and 24.4?" from a change list that Claude extracts once from the release notes of `content-management` (other products' notes are not used). Extracting costs money (about $23 for all 36 notes with `claude-opus-5-5`; the 24.4 notes cost $0.88), so a person starts it; answering a comparison afterwards also works with Ollama (the items are then listed, not summarised).
+
+**Settings (`.env`), then restart the API:**
+
+- `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY=<your key>` are needed to prepare. Install the Claude library once: `.\.venv\Scripts\python.exe -m pip install -e ".[ollama,pgvector,dev,api,anthropic]"`. With this setting, ordinary Chat answers come from Claude too.
+- `EXTRACTION_MODEL` (default `claude-opus-5-5`) is the model that reads the notes; `claude-sonnet-5-5` costs about half.
+- `ADMIN_KEY` must be set for the web app's **Prepare** button.
+
+**Content Server release notes** have their own document type, `cs-release-notes`. A new database gets it automatically. An existing database was seeded before it existed (seeding only fills empty tables), so add it once on the **Tags** screen: Document type → add value, code `cs-release-notes`, label `Content Server release notes` (admin key needed). Upload Content Server notes with that type to the versions `16.0`, `16.2`, `20.2`, `21.1` and `21.2`; ordinary release notes keep `release-notes`.
+
+**Preview, then extract** (Docker must be running; Ollama isn't needed):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\extract_changes.py                    # lists the notes to extract and the estimated cost; nothing is sent
+.\.venv\Scripts\python.exe scripts\extract_changes.py --only 24.4 --yes  # try one release first
+.\.venv\Scripts\python.exe scripts\extract_changes.py --limit 3 --yes    # the next three, in version order
+.\.venv\Scripts\python.exe scripts\extract_changes.py --yes              # everything still waiting
+```
+
+- `--only` matches part of a note's path, e.g. `24.4` or `content-management\24.4\release-notes\notes.pdf` (either slash); repeat it for several. `--limit N` takes the first N waiting notes in version order. Both apply to the preview and the run.
+- With `--yes` it prints, per note, the changes and platform rows stored, the rows dropped by validation and the tokens and dollars used, then a total.
+- A note that fails keeps its earlier rows, and the line says why (for example `Claude's answer was cut off, even for a single page`); the details are in the console output above it. If Claude or the database can't be reached, or the key is rejected, the run stops there and lists the remaining notes as not attempted, so nothing more is paid for.
+- Only one preparation runs at a time. If the Prepare button (or another window) is already running one, the script stops with `A preparation is already running (another process).`
+- Run it again any time: unchanged notes are skipped and changed ones are extracted again (until then their old rows still answer).
+
+**Or in the web app:** when notes are waiting, the Documents screen shows a **Prepare for comparison** banner with the estimated cost. **Prepare** asks for the admin key, then shows progress and the result: changes found, rows dropped, failures and the Claude tokens used.
+
+**Ask in Chat**, for example "What changed between 16.2 and 24.4?" or "What was removed since 23.4?". The answer says which releases it compared ("Compared 16.2 → 24.4 (22 releases), 2 not covered") and cites the release notes. A comparison ignores the Version and Document type filters and uses the Product filter (default `content-management`).
+
+## 11. If something isn't running
 
 Both scripts check the services first and stop with one clear line instead of a long error (the API returns the same lines with status 503):
 
@@ -214,7 +245,7 @@ Fix what it names and run the command again.
 
 Always write `127.0.0.1`, not `localhost`, in `.env` URLs: on Windows `localhost` tries IPv6 first, which stalls the database connection and slows down Ollama calls.
 
-## 11. Run the tests (optional)
+## 12. Run the tests (optional)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -p no:warnings
@@ -228,7 +259,7 @@ cd frontend; npm run typecheck; npm test; npm run build; cd ..
 - To run one test: `.\.venv\Scripts\python.exe -m pytest tests\unit\test_chunking.py::<test_name>`.
 - The last line checks the web app: type check, its tests (no services needed) and a production build.
 
-## 12. When you're done
+## 13. When you're done
 
 ```powershell
 docker compose down

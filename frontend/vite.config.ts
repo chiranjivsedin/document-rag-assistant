@@ -13,6 +13,8 @@ export default defineConfig({
       "/health": API,
       "/chat": API,
       "/documents": API,
+      "/tags": API,
+      "/comparison": API,
     },
   },
   test: {

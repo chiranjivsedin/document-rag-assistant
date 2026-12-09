@@ -6,15 +6,19 @@ a branch here, not changing callers.
 """
 
 from functools import partial
+from typing import TYPE_CHECKING
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
 from rag.config import Settings
-from rag.database import async_database_url, table_exists
+from rag.database import async_database_url, table_exists, vector_dimensions
 from rag.retrieval.keyword import ensure_text_search, keyword_search
 from rag.retrieval.search import KeywordSearch
+
+if TYPE_CHECKING:
+    from rag.comparison.extract import Extractor
 
 # Chunk metadata kept as real table columns, so retrieval can filter on them in SQL.
 METADATA_COLUMNS = {
@@ -28,14 +32,54 @@ METADATA_COLUMNS = {
 }
 
 
-def get_chat_model(settings: Settings) -> BaseChatModel:
+def get_chat_model(settings: Settings, timeout_seconds: float | None = None,
+                   max_retries: int | None = None) -> BaseChatModel:
+    """The chat model. For Claude, `timeout_seconds` and `max_retries` replace the client's defaults
+    (CLAUDE_TIMEOUT_SECONDS, CLAUDE_MAX_RETRIES), e.g. for the version comparison's longer answers."""
     if settings.llm_provider == "ollama":
         from langchain_ollama import ChatOllama
 
         # temperature 0: answers about documentation should be consistent, not creative
         return ChatOllama(model=settings.llm_model, base_url=settings.ollama_base_url, temperature=0,
                           keep_alive=_keep_alive_seconds(settings))
+    if settings.llm_provider == "anthropic":
+        import anthropic
+
+        from rag.claude import ClaudeChatModel
+
+        # The SDK retries connection errors, timeouts, 429 and 5xx itself (max_retries times, with backoff).
+        client = anthropic.Anthropic(
+            api_key=settings.anthropic_api_key,
+            timeout=CLAUDE_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds,
+            max_retries=CLAUDE_MAX_RETRIES if max_retries is None else max_retries)
+        return ClaudeChatModel(model=settings.llm_model, effort=settings.claude_effort, client=client)
     raise ValueError(f"Unsupported LLM provider: {settings.llm_provider!r}")
+
+
+# An answer normally takes seconds; this only stops a stuck call from holding a request for the SDK's 10 minutes.
+CLAUDE_TIMEOUT_SECONDS = 120
+CLAUDE_MAX_RETRIES = 2  # the SDK's default
+# A version comparison's answer summarises up to hundreds of items and can take minutes; a retry repeats all of
+# that, so only one.
+COMPARISON_TIMEOUT_SECONDS = 600
+COMPARISON_MAX_RETRIES = 1
+# One streamed extraction batch can write a long JSON list after its thinking, which takes minutes. Every retry is
+# paid again, so only one.
+EXTRACTION_TIMEOUT_SECONDS = 600
+EXTRACTION_MAX_RETRIES = 1
+
+
+def get_extractor(settings: Settings) -> "Extractor":
+    """Claude answering in JSON, for extracting the version comparison's change list (EXTRACTION_MODEL)."""
+    if settings.llm_provider != "anthropic" or not settings.anthropic_api_key:
+        raise ValueError("Preparing comparisons needs LLM_PROVIDER=anthropic and ANTHROPIC_API_KEY")
+    import anthropic
+
+    from rag.claude import ClaudeJsonExtractor
+
+    client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=EXTRACTION_TIMEOUT_SECONDS,
+                                 max_retries=EXTRACTION_MAX_RETRIES)
+    return ClaudeJsonExtractor(client, settings.extraction_model, settings.claude_effort)
 
 
 def get_embeddings(settings: Settings) -> Embeddings:
@@ -44,6 +88,10 @@ def get_embeddings(settings: Settings) -> Embeddings:
 
         return OllamaEmbeddings(model=settings.embedding_model, base_url=settings.ollama_base_url,
                                 keep_alive=_keep_alive_seconds(settings))
+    if settings.embedding_provider == "voyage":
+        from rag.voyage import voyage_embeddings
+
+        return voyage_embeddings(settings.voyage_api_key, settings.embedding_model)
     raise ValueError(f"Unsupported embedding provider: {settings.embedding_provider!r}")
 
 
@@ -75,20 +123,86 @@ def get_keyword_search(settings: Settings) -> KeywordSearch | None:
 
 
 def unavailable_errors() -> tuple[type[Exception], ...]:
-    """Exceptions meaning Ollama or the database couldn't be reached (refused, timed out, dropped)."""
+    """Exceptions meaning Ollama, the Claude API or the database couldn't be reached (refused, timed out,
+    dropped). anthropic.APITimeoutError is a subclass of the connection error listed here, but means Claude was
+    reached and took too long: it is also in model_errors() and timeout_errors(), so check those first."""
     import psycopg
     from sqlalchemy.exc import InterfaceError, OperationalError
 
     # OSError covers the Ollama client's ConnectionError and asyncpg's refused/timed-out connections.
-    return (OSError, psycopg.OperationalError, OperationalError, InterfaceError)
+    errors: tuple[type[Exception], ...] = (OSError, psycopg.OperationalError, OperationalError, InterfaceError)
+    anthropic = _anthropic()
+    if anthropic is not None:
+        errors += (anthropic.APIConnectionError,)  # includes APITimeoutError
+    voyage = _voyage_errors()
+    if voyage is not None:
+        errors += (voyage.APIConnectionError, voyage.ServiceUnavailableError, voyage.Timeout)
+    return errors
 
 
 def model_errors() -> tuple[type[Exception], ...]:
-    """Exceptions meaning the model service was reached but the call failed (e.g. not enough memory)."""
+    """Exceptions meaning the model service was reached but the call failed (e.g. not enough memory, a bad API
+    key, rate limits, or Claude declining)."""
     import httpx
     from ollama import ResponseError
 
-    return (ResponseError, httpx.HTTPError)
+    from rag.claude import ClaudeIncomplete
+
+    errors: tuple[type[Exception], ...] = (ResponseError, httpx.HTTPError, ClaudeIncomplete)
+    anthropic = _anthropic()
+    if anthropic is not None:
+        errors += (anthropic.APIStatusError, anthropic.APITimeoutError)
+    voyage = _voyage_errors()
+    if voyage is not None:
+        # The voyageai SDK's errors derive only from Exception. Its connection, outage and timeout errors are in
+        # unavailable_errors(), which callers check first; everything else (a rejected key, a rate limit) is here.
+        errors += (voyage.VoyageError,)
+    return errors
+
+
+def timeout_errors() -> tuple[type[Exception], ...]:
+    """Exceptions meaning Claude was reached but didn't answer in time (a failed model call, not an outage)."""
+    anthropic = _anthropic()
+    return (anthropic.APITimeoutError,) if anthropic is not None else ()
+
+
+def run_stopping_errors() -> tuple[type[Exception], ...]:
+    """Besides unavailable_errors(): errors that will repeat for every request of a run, so a batch job (preparing
+    comparisons) stops instead of paying for more calls: a rejected or unauthorised API key."""
+    anthropic = _anthropic()
+    if anthropic is None:
+        return ()
+    return (anthropic.AuthenticationError, anthropic.PermissionDeniedError)
+
+
+def _voyage_errors():
+    """The voyageai SDK's error module, or None where the optional "voyage" dependencies aren't installed."""
+    try:
+        import voyageai.error
+    except ImportError:
+        return None
+    return voyageai.error
+
+
+def check_vector_size(existing: int | None, wanted: int, table: str) -> None:
+    """Refuse an existing vector table whose vectors have another size than the embedding model gives (None = no
+    such table yet). Without it, switching EMBEDDING_PROVIDER but keeping VECTOR_TABLE failed only while indexing,
+    after the first file's old chunks had been deleted."""
+    if existing is not None and existing != wanted:
+        raise ValueError(
+            f"VECTOR_TABLE {table} holds {existing}-dimension vectors, but the embedding model gives {wanted}. "
+            "Each embedding model needs its own table: set VECTOR_TABLE to a new name (or the table made for this "
+            "model) and index the documents into it."
+        )
+
+
+def _anthropic():
+    """The Anthropic SDK module, or None where the optional "anthropic" dependencies aren't installed."""
+    try:
+        import anthropic
+    except ImportError:
+        return None
+    return anthropic
 
 
 def _pgvector_store(settings: Settings, embeddings: Embeddings) -> VectorStore:
@@ -98,10 +212,13 @@ def _pgvector_store(settings: Settings, embeddings: Embeddings) -> VectorStore:
         raise ValueError("DATABASE_URL is required when VECTOR_STORE is pgvector")
 
     engine = PGEngine.from_connection_string(url=async_database_url(settings.database_url))
-    if not table_exists(settings.database_url, settings.vector_table):
+    size = len(embeddings.embed_query("dimension probe"))
+    if table_exists(settings.database_url, settings.vector_table):
+        check_vector_size(vector_dimensions(settings.database_url, settings.vector_table), size, settings.vector_table)
+    else:
         engine.init_vectorstore_table(
             table_name=settings.vector_table,
-            vector_size=len(embeddings.embed_query("dimension probe")),
+            vector_size=size,
             metadata_columns=[Column(name, sql_type) for name, sql_type in METADATA_COLUMNS.items()],
         )
     if settings.hybrid_search:

@@ -4,7 +4,7 @@ Builds the vector store and chat model once, runs an ingest against what the dat
 holds, and answers a question, so each entry point doesn't repeat this glue.
 """
 
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -13,12 +13,26 @@ from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
+from rag.comparison.answer import Coverage, write_answer
+from rag.comparison.extract import DOC_TYPES, Extractor, FileResult, prepare
+from rag.comparison.merge import platform_diff, select_items
+from rag.comparison.model import covered_versions, extraction_fingerprint
+from rag.comparison.question import ComparisonQuery
+from rag.comparison.store import ChangeStore
 from rag.config import Settings
 from rag.database import indexed_files
 from rag.generation.llm import Answer, answer
+from rag.dms.tags import TagCategory, version_sort_key
 from rag.generation.prompts import NO_ANSWER
 from rag.ingestion.pipeline import IngestReport, ingest
-from rag.providers import get_chat_model, get_embeddings, get_keyword_search, get_vector_store
+from rag.providers import (
+    COMPARISON_MAX_RETRIES,
+    COMPARISON_TIMEOUT_SECONDS,
+    get_chat_model,
+    get_embeddings,
+    get_keyword_search,
+    get_vector_store,
+)
 from rag.retrieval.search import DEFAULT_K, Hybrid, KeywordSearch, Preference, retrieve
 
 
@@ -27,6 +41,8 @@ class TagLists(Protocol):
 
     def sources_with_tags(self, selected: Mapping[str, Sequence[str]]) -> set[str]: ...
 
+    def categories(self) -> list[TagCategory]: ...
+
 
 @dataclass(frozen=True)
 class Services:
@@ -34,15 +50,22 @@ class Services:
     store: VectorStore
     chat_model: BaseChatModel | None  # None when built only for ingesting
     keyword_search: KeywordSearch | None = None  # None = vector search only (HYBRID_SEARCH off)
+    # Claude for version comparison answers: a longer timeout and fewer retries than chat_model. None without
+    # Claude (the items are then listed without a model) or when built only for ingesting.
+    comparison_model: BaseChatModel | None = None
 
 
 def build_services(settings: Settings, with_chat_model: bool = True) -> Services:
-    """Connect to the vector store (creating its table on first use) and set up the chat model and, with
-    HYBRID_SEARCH, the keyword search."""
+    """Connect to the vector store (creating its table on first use) and set up the chat model (with Claude, also
+    the comparison model) and, with HYBRID_SEARCH, the keyword search."""
     store = get_vector_store(settings, get_embeddings(settings))
     chat_model = get_chat_model(settings) if with_chat_model else None
+    comparison_model = None
+    if with_chat_model and settings.llm_provider == "anthropic":
+        comparison_model = get_chat_model(settings, timeout_seconds=COMPARISON_TIMEOUT_SECONDS,
+                                          max_retries=COMPARISON_MAX_RETRIES)
     return Services(settings=settings, store=store, chat_model=chat_model,
-                    keyword_search=get_keyword_search(settings))
+                    keyword_search=get_keyword_search(settings), comparison_model=comparison_model)
 
 
 def run_ingest(services: Services, documents_dir: Path) -> IngestReport:
@@ -95,7 +118,7 @@ def find_passages(
     if settings.hybrid_search and services.keyword_search is not None:
         hybrid = Hybrid(services.keyword_search, settings.hybrid_rrf_k)
     return retrieve(services.store, question, k=k, version=version, product=product, prefer=prefer, hybrid=hybrid,
-                    doc_type=doc_type, sources=sources)
+                    doc_type=doc_type, sources=sources, dedupe_versions=settings.dedupe_versions)
 
 
 def tag_sources(tags: TagLists, selected: Mapping[str, Sequence[str]] | None) -> set[str] | None:
@@ -111,3 +134,82 @@ def tag_sources(tags: TagLists, selected: Mapping[str, Sequence[str]] | None) ->
 def sources_to_show(answer_text: str, docs: list[Document]) -> list[Document]:
     """The passages to list under an answer: none when the model said it doesn't know."""
     return [] if NO_ANSWER in answer_text else docs
+
+
+def build_change_store(settings: Settings) -> ChangeStore:
+    """The store of extracted release-note changes, with its tables created if missing."""
+    store = ChangeStore(settings.database_url)
+    store.create_tables()
+    return store
+
+
+def known_versions(tags: TagLists) -> list[str]:
+    """The version category's codes (active or retired) in version order."""
+    for category in tags.categories():
+        if category.key == "version":
+            return sorted((value.code for value in category.values), key=version_sort_key)
+    return []
+
+
+class LibraryDocument(Protocol):
+    """What release_note_versions() reads of a document in the library (rag.dms.repository.DocumentRecord)."""
+
+    source: str
+    product: str | None
+    version: str | None
+    doc_type: str | None
+    file_hash: str
+
+
+def release_note_versions(documents: Iterable[LibraryDocument], prepared_files: Mapping[str, tuple[str, str]],
+                          extracted_with: str, product: str) -> tuple[set[str], set[str]]:
+    """(present, pending) for compare(): the product's versions with a release note in the library, and those whose
+    prepared rows are stale because the note's file changed since (its hash in the library differs) or it was
+    prepared with other settings. A Content Server note counts for every version it covers. Reads no files."""
+    present: set[str] = set()
+    pending: set[str] = set()
+    for document in documents:
+        if document.doc_type not in DOC_TYPES or document.product != product or not document.version:
+            continue
+        versions = covered_versions(document.version, document.doc_type)
+        present.update(versions)
+        prepared = prepared_files.get(document.source)
+        if prepared is not None and prepared != (document.file_hash, extracted_with):
+            pending.update(versions)
+    return present, pending
+
+
+def prepare_changes(settings: Settings, store: ChangeStore, extractor: Extractor, versions: list[str],
+                    progress: Callable[[int, int], None] | None = None,
+                    sources: Iterable[str] | None = None) -> list[FileResult]:
+    """Extract the changes of every release note whose stored rows are missing or out of date (with `sources`, only
+    of those files). Callers hold store.try_preparation_lock() around it, so only one process prepares at a time."""
+    return prepare(Path(settings.documents_dir), store, extractor, extraction_fingerprint(settings.extraction_model),
+                   set(versions), progress, None if sources is None else set(sources))
+
+
+def compare(services: Services, store: ChangeStore, query: ComparisonQuery, product: str, versions: list[str],
+            present_notes: set[str], pending_versions: set[str]) -> tuple[Answer, Coverage]:
+    """Answer a version comparison from the extracted release-note changes: every release after query.low up to
+    query.high (of the master `versions`). `present_notes` are the versions with a release note in the library,
+    `pending_versions` those whose rows are stale (still used, and flagged). The chat model writes the answer only
+    with LLM_PROVIDER=anthropic; otherwise the items are listed plainly. With nothing prepared in the range, the
+    fixed reply comes back without reading any rows."""
+    low, high = version_sort_key(query.low), version_sort_key(query.high)
+    in_range = [v for v in sorted(versions, key=version_sort_key) if low < version_sort_key(v) <= high]
+    prepared = store.prepared_versions(product)
+    coverage = Coverage(
+        versions=in_range,
+        prepared=[v for v in in_range if v in prepared],
+        missing_notes=[v for v in in_range if v not in prepared and v not in present_notes],
+        not_prepared=[v for v in in_range if v not in prepared and v in present_notes],
+        pending=[v for v in in_range if v in prepared and v in pending_versions],
+    )
+    if not coverage.prepared:
+        return write_answer(query, [], platform_diff([], []), coverage, None), coverage
+    items = select_items(store.changes(product), query.low, query.high)
+    platforms = platform_diff(store.platforms(product, query.low), store.platforms(product, query.high))
+    chat_model = None
+    if services.settings.llm_provider == "anthropic":
+        chat_model = services.comparison_model or services.chat_model
+    return write_answer(query, items, platforms, coverage, chat_model), coverage

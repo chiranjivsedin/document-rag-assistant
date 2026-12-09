@@ -5,29 +5,10 @@ import type { TagCategory, TagValue } from "../../api/types";
 import { describeError, ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { AlertIcon, CheckIcon, PlusIcon, RetryIcon } from "../../components/Icons";
 import { categoryKeyProblem, cleanLabel, folderNameProblem, labelProblem, pyStrip } from "../library/validation";
+import { ADMIN_DISABLED, storedKey, storeKey } from "./adminKey";
 import { useTags } from "./useTags";
 
-// The admin key lives in this tab's session storage only: never in the URL, never in local storage, gone when the
-// tab closes. Storage can be unavailable (private windows, blocked site data); the key is then kept in memory.
-const KEY_STORAGE = "rag.adminKey";
-export const ADMIN_DISABLED = "Admin is disabled on this server";
-
-function storedKey(): string | null {
-  try {
-    return sessionStorage.getItem(KEY_STORAGE);
-  } catch {
-    return null;
-  }
-}
-
-function storeKey(key: string | null) {
-  try {
-    if (key === null) sessionStorage.removeItem(KEY_STORAGE);
-    else sessionStorage.setItem(KEY_STORAGE, key);
-  } catch {
-    // kept in memory only
-  }
-}
+export { ADMIN_DISABLED };
 
 type Notice = { kind: "ok"; text: string } | { kind: "error"; error: ErrorText } | null;
 

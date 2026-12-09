@@ -45,8 +45,16 @@ export interface ChatSource {
   version: string | null;
   doc_type: string | null;
   page: number | null;
-  distance: number; // cosine distance: 0 = same meaning, larger = less related
+  distance: number | null; // cosine distance: 0 = same meaning, larger = less related; null for a comparison's sources
   excerpt: string; // the whole passage the model was given
+}
+
+/** The releases a version comparison covered (set only for comparison answers). */
+export interface ComparisonScope {
+  from: string;
+  to: string;
+  versions_covered: string[]; // releases in the range that had release notes
+  versions_missing: string[]; // releases in the range not covered: no release note, or not prepared yet
 }
 
 export interface ChatResponse {
@@ -54,7 +62,9 @@ export interface ChatResponse {
   no_answer: boolean; // true when the documents don't contain the answer; sources is then empty
   sources: ChatSource[];
   model: string;
+  model_used?: boolean; // false when no model wrote the answer (a comparison listed from its prepared changes)
   elapsed_ms: number;
+  comparison?: ComparisonScope | null; // set when the question was answered as a version comparison
 }
 
 // The document library (src/rag/api/documents.py, src/rag/dms/).
@@ -138,4 +148,39 @@ export interface TagValueChange {
   label?: string;
   active?: boolean;
   sort_order?: number;
+}
+
+/** A release note whose changes are not extracted yet (GET /comparison/status). */
+export interface PendingNote {
+  source: string;
+  version: string;
+  reason: string;
+  estimated_cost: number; // US dollars
+}
+
+export interface PrepareFileResult {
+  source: string;
+  changes: number;
+  platforms: number;
+  dropped: number;
+  error: string | null; // a fixed sentence from the server, never an exception's text
+  input_tokens: number; // Claude usage for this file, retries included
+  output_tokens: number;
+}
+
+export interface PrepareJob {
+  job_id: string;
+  status: "running" | "succeeded" | "failed";
+  done: number;
+  total: number;
+  results: PrepareFileResult[];
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface ComparisonStatus {
+  pending: PendingNote[];
+  total_estimated_cost: number;
+  last_job: PrepareJob | null;
 }

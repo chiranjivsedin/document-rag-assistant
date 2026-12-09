@@ -68,6 +68,25 @@ def tidy_citations(text: str, passages: int | None = None) -> str:
     return RUN.sub(_tidy_run, text)
 
 
+def renumber_citations(text: str) -> tuple[str, list[int]]:
+    """Number the citations 1, 2, 3... in order of first appearance: "a [7] b [3] c [7]" becomes
+    "a [1] b [2] c [1]". Returns the new text and the old numbers in their new order ([7, 3]), so the cited passages
+    can be listed in that order. A range ("[2-4]") is written out as its numbers; a group keeps each number once."""
+    order: dict[int, int] = {}
+
+    def renumber(group: re.Match) -> str:
+        new = []
+        for item in group.group()[1:-1].split(","):
+            ends = [int(n) for n in re.findall(r"\d+", item)]
+            for old in range(min(ends), max(ends) + 1):
+                number = order.setdefault(old, len(order) + 1)
+                if number not in new:
+                    new.append(number)
+        return "[" + ", ".join(str(n) for n in new) + "]"
+
+    return GROUP.sub(renumber, text), list(order)
+
+
 def _repair_group(match: re.Match) -> str:
     return f"[{match.group(1).strip()}, {', '.join(re.findall(r'\d+', match.group(2)))}]"
 

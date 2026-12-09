@@ -52,7 +52,7 @@ function tags(source: ChatSource): string[] {
     source.version && `version ${source.version}`,
     source.doc_type,
     source.page !== null && `page ${source.page}`,
-    `distance ${source.distance.toFixed(3)}`,
+    source.distance !== null && `distance ${source.distance.toFixed(3)}`,
   ].filter((tag): tag is string => Boolean(tag));
 }
 

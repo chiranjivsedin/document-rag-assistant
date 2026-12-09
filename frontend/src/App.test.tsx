@@ -35,6 +35,13 @@ async function askQuestion(user: ReturnType<typeof userEvent.setup>, text: strin
 }
 
 describe("App shell", () => {
+  it("is named Docs Assistant, for OpenText Content Suite", () => {
+    render(<App />);
+    const brand = screen.getByRole("complementary", { name: "Main menu" }).querySelector(".brand");
+    expect(brand?.querySelector(".brand-name")?.textContent).toBe("Docs Assistant");
+    expect(brand?.querySelector(".brand-sub")?.textContent).toBe("for OpenText Content Suite");
+  });
+
   it("shows one tab per section and opens Chat by default", async () => {
     render(<App />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(TABS.map((tab) => tab.label));

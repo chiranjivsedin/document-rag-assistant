@@ -6,8 +6,12 @@ from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
-SUPPORTED_PROVIDERS = {"ollama"}
+SUPPORTED_LLM_PROVIDERS = {"ollama", "anthropic"}
+SUPPORTED_EMBEDDING_PROVIDERS = {"ollama", "voyage"}  # Anthropic offers no embeddings; Voyage AI is hosted
+DEFAULT_EMBEDDING_MODELS = {"ollama": "nomic-embed-text", "voyage": "voyage-4"}
 SUPPORTED_VECTOR_STORES = {"pgvector"}
+CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "anthropic": "claude-opus-5-5"}
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,9 @@ class Settings:
     # with Reciprocal Rank Fusion, a passage scoring 1 / (hybrid_rrf_k + its rank) per list (retrieval.search.fuse).
     hybrid_search: bool
     hybrid_rrf_k: int
+    # With no version chosen, a passage repeated across versions counts once, as its newest version
+    # (retrieval.search.drop_version_duplicates).
+    dedupe_versions: bool
     documents_dir: str
     max_upload_mb: int  # largest file the document library accepts
     database_url: str | None
@@ -39,6 +46,13 @@ class Settings:
     question_log: str | None  # file the API appends one JSON line per /chat question to (rag.question_log); None = off
     # The key the tags admin endpoints require in the X-Admin-Key header; None = admin disabled. Kept out of repr().
     admin_key: str | None = field(default=None, repr=False)
+    # With LLM_PROVIDER=anthropic: how much Claude thinks before answering (CLAUDE_EFFORTS), and the API key.
+    claude_effort: str = "medium"
+    anthropic_api_key: str | None = field(default=None, repr=False)
+    # The Claude model that extracts the change list from release notes (version comparison); needs the key above.
+    extraction_model: str = "claude-opus-5-5"
+    # With EMBEDDING_PROVIDER=voyage: the Voyage AI API key. Kept out of repr().
+    voyage_api_key: str | None = field(default=None, repr=False)
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -47,20 +61,23 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         load_dotenv()
         env = os.environ
 
+    llm_provider = env.get("LLM_PROVIDER") or "ollama"
+    embedding_provider = env.get("EMBEDDING_PROVIDER") or "ollama"
     settings = Settings(
-        llm_provider=env.get("LLM_PROVIDER", "ollama"),
-        llm_model=env.get("LLM_MODEL", "gemma3:4b"),
-        embedding_provider=env.get("EMBEDDING_PROVIDER", "ollama"),
-        embedding_model=env.get("EMBEDDING_MODEL", "nomic-embed-text"),
+        llm_provider=llm_provider,
+        llm_model=env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, ""),
+        embedding_provider=embedding_provider,
+        embedding_model=env.get("EMBEDDING_MODEL") or DEFAULT_EMBEDDING_MODELS.get(embedding_provider, ""),
         ollama_base_url=env.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
         ollama_keep_alive_minutes=_int(env, "OLLAMA_KEEP_ALIVE_MINUTES", 30),
         chunk_size=_int(env, "CHUNK_SIZE", 1000),
         chunk_overlap=_int(env, "CHUNK_OVERLAP", 150),
-        preferred_doc_type=env.get("PREFERRED_DOC_TYPE", "release-notes").strip() or None,
+        preferred_doc_type=env.get("PREFERRED_DOC_TYPE", "").strip() or None,  # off unless set (see .env.example)
         preferred_doc_type_slots=_int(env, "PREFERRED_DOC_TYPE_SLOTS", 2),
         preferred_doc_type_max_gap=_float(env, "PREFERRED_DOC_TYPE_MAX_GAP", 0.15),
         hybrid_search=_bool(env, "HYBRID_SEARCH", True),
         hybrid_rrf_k=_int(env, "HYBRID_RRF_K", 10),
+        dedupe_versions=_bool(env, "DEDUPE_VERSIONS", True),
         documents_dir=env.get("DOCUMENTS_DIR", "documents"),
         max_upload_mb=_int(env, "MAX_UPLOAD_MB", 50),
         database_url=env.get("DATABASE_URL") or None,
@@ -70,6 +87,10 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         frontend_dist=(env.get("FRONTEND_DIST") or "").strip() or None,
         question_log=(env.get("QUESTION_LOG") or "").strip() or None,
         admin_key=(env.get("ADMIN_KEY") or "").strip() or None,
+        claude_effort=(env.get("CLAUDE_EFFORT") or "medium").strip().lower(),
+        anthropic_api_key=(env.get("ANTHROPIC_API_KEY") or "").strip() or None,
+        extraction_model=(env.get("EXTRACTION_MODEL") or "").strip() or "claude-opus-5-5",
+        voyage_api_key=(env.get("VOYAGE_API_KEY") or "").strip() or None,
     )
     _validate(settings)
     return settings
@@ -112,9 +133,21 @@ def _list(raw: str) -> tuple[str, ...]:
 
 
 def _validate(s: Settings) -> None:
-    for name, provider in (("LLM_PROVIDER", s.llm_provider), ("EMBEDDING_PROVIDER", s.embedding_provider)):
-        if provider not in SUPPORTED_PROVIDERS:
-            raise ValueError(f"{name} {provider!r} is not supported; use one of {sorted(SUPPORTED_PROVIDERS)}")
+    for name, provider, supported in (("LLM_PROVIDER", s.llm_provider, SUPPORTED_LLM_PROVIDERS),
+                                      ("EMBEDDING_PROVIDER", s.embedding_provider, SUPPORTED_EMBEDDING_PROVIDERS)):
+        if provider not in supported:
+            raise ValueError(f"{name} {provider!r} is not supported; use one of {sorted(supported)}")
+    if s.llm_provider == "anthropic" and not s.llm_model.startswith("claude-"):
+        raise ValueError(f"LLM_MODEL {s.llm_model!r} is not a Claude model; set e.g. LLM_MODEL=claude-opus-5-5, "
+                         "or remove the line to use that default")
+    if s.embedding_provider == "voyage" and not s.embedding_model.startswith("voyage-"):
+        raise ValueError(f"EMBEDDING_MODEL {s.embedding_model!r} is not a Voyage model; set e.g. "
+                         "EMBEDDING_MODEL=voyage-4, or remove the line to use that default")
+    if not s.extraction_model.startswith("claude-"):
+        raise ValueError(f"EXTRACTION_MODEL {s.extraction_model!r} is not a Claude model; set e.g. "
+                         "EXTRACTION_MODEL=claude-opus-5-5, or remove the line to use that default")
+    if s.claude_effort not in CLAUDE_EFFORTS:
+        raise ValueError(f"CLAUDE_EFFORT must be one of {', '.join(CLAUDE_EFFORTS)}, got {s.claude_effort!r}")
     if s.vector_store not in SUPPORTED_VECTOR_STORES:
         raise ValueError(
             f"VECTOR_STORE {s.vector_store!r} is not supported; use one of {sorted(SUPPORTED_VECTOR_STORES)}"
