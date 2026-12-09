@@ -9,7 +9,7 @@ A working local prototype: LangChain + Ollama (or Claude via the Anthropic API f
 Branches:
 - `integration`: the complete working application (backend + frontend). Create each new phase's branch from it (e.g. `feature/dms-api`), and merge the branch back after review and approval.
 - `main`: lead-approved work only. It holds just the scaffold until the lead confirms requirements (VM, "16.2" product, mini DMS, hosting); `integration` is merged into it only then.
-- Open work, on GitHub and not yet merged into `integration`: `feature/version-comparison` (Claude as the answering model, version comparison, and the guide-loading fixes from `fix/guide-loading`, merged into it on 2026-12-03: contents pages skipped, chapter headings, `PREFERRED_DOC_TYPE` off by default). Delete it from GitHub once it is merged.
+- `feature/voyage-embeddings` (Claude as the answering model, version comparison, the guide-loading fixes, Voyage AI embeddings, duplicate removal across versions, the handover tools) was merged into `integration` on 2026-12-09 as merge commit `0ba5a62` (undo with `git revert -m 1 0ba5a62`). It and `feature/version-comparison` (contained in it) are kept on GitHub for now; no branch is open.
 - Earlier branches (`poc/langchain-ollama`, `feature/rest-api`, `feature/react-frontend`, `feature/ui-redesign`, `fix/rag-answer-quality`, `fix/sidebar-history-scroll`, `docs/refresh-guides`, `feature/dms`, and later local-only ones such as hybrid search, the question log and master-data tagging) were merged into `integration` and deleted from GitHub on 2026-12-03; their commits are in `integration`'s history.
 
 ## Running the prototype (Windows, from the repo root)
