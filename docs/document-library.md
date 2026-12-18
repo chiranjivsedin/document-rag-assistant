@@ -81,8 +81,10 @@ same checks and storage.
 - **Step 2 in Claude Code:** give one subagent one release-note folder, telling it to read `SYSTEM_PROMPT.md` and
   `schema.json`, then answer every `.txt` task in its folder as a `.json` file. Four at a time worked well; all 36
   notes took about 4.8M tokens of the plan's usage, and no row was dropped.
-- **Missing or broken answers:** a file with a missing or non-JSON answer is reported as failed and keeps its old
-  rows; answer the batch again and re-run `import`. `import` prints each file's changes, platform rows and dropped
+- **Missing or broken answers:** a file with a missing answer, or one that isn't the JSON object the schema
+  describes (both lists present), is reported as failed and keeps its old rows; answer the batch again and re-run
+  `import`. A release note replaced after its export is refused too (`file.json` records the file's hash): export
+  it again. `import` prints each file's changes, platform rows and dropped
   rows (rows whose quote isn't on its page, and the other checks in step 3 of the API route).
 - **No preview needed:** without `--only`, both steps take every note still to prepare (as `extract_changes.py`
   lists them). Rows are stamped as if the API had extracted them, so `extract_changes.py` then shows 0 files.

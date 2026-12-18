@@ -7,11 +7,13 @@ plus the system prompt and the JSON schema once. Whoever extracts writes one `<b
 (page exists, quote on its page, versions the note covers) and the storage are the API route's own.
 """
 
+import hashlib
 import json
 import re
 from pathlib import Path
 
 from rag.claude import JsonReply
+from rag.comparison import extract
 from rag.comparison.extract import SCHEMA, SYSTEM_PROMPT, PendingFile, _pages, _user_message, page_batches
 
 _PAGE_MARKER = re.compile(r"^=== page (\d+) ===$", re.MULTILINE)
@@ -19,7 +21,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9.]+")
 
 
 class MissingReply(Exception):
-    """No usable answer file for a batch (absent, not JSON, or not a JSON object)."""
+    """No usable answer file for a batch (absent, not JSON, or without the lists the schema requires)."""
 
 
 def batch_name(batch: list[tuple[int, str]]) -> str:
@@ -27,8 +29,25 @@ def batch_name(batch: list[tuple[int, str]]) -> str:
 
 
 def folder_name(file: PendingFile) -> str:
-    """A short, filesystem-safe folder for one release note's tasks and answers."""
-    return _UNSAFE.sub("-", f"{file.version}-{file.doc_type}-{Path(file.source).stem}").strip("-")[:80]
+    """A short, filesystem-safe folder for one release note's tasks and answers. It ends with a short hash of the
+    source, so names that only differ in punctuation, extension or after the cut still get their own folder."""
+    readable = _UNSAFE.sub("-", f"{file.version}-{file.doc_type}-{Path(file.source).stem}").strip("-")[:71]
+    return f"{readable}-{hashlib.sha256(file.source.encode('utf-8')).hexdigest()[:8]}"
+
+
+def check_folder(folder: Path, file: PendingFile, documents_dir: Path) -> str | None:
+    """Why `folder`'s answers can't be imported for `file` (None when they can): the folder must have been exported
+    from this file, as it is now. Answers to an older copy of a release note would otherwise be stored under the new
+    copy's hash, and the new text would never be prepared."""
+    try:
+        exported = json.loads((folder / "file.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "No exported tasks for this file: run export first."
+    if exported.get("source") != file.source:
+        return f"The folder was exported from another file ({exported.get('source')}): export this one again."
+    if exported.get("file_hash") != extract.file_metadata(file.path, documents_dir)["file_hash"]:
+        return "The file has changed since it was exported: export it again and answer the new tasks."
+    return None
 
 
 def export_file(file: PendingFile, documents_dir: Path, out_dir: Path) -> list[Path]:
@@ -38,8 +57,10 @@ def export_file(file: PendingFile, documents_dir: Path, out_dir: Path) -> list[P
     (out_dir / "schema.json").write_text(json.dumps(SCHEMA, indent=2), encoding="utf-8")
     folder = out_dir / folder_name(file)
     folder.mkdir(exist_ok=True)
+    file_hash = extract.file_metadata(file.path, documents_dir)["file_hash"]
     (folder / "file.json").write_text(json.dumps({"source": file.source, "version": file.version,
-                                                  "doc_type": file.doc_type}, indent=2), encoding="utf-8")
+                                                  "doc_type": file.doc_type, "file_hash": file_hash}, indent=2),
+                                      encoding="utf-8")
     written = []
     for batch in page_batches(_pages(file.path, documents_dir)):
         task = folder / f"{batch_name(batch)}.txt"
@@ -63,6 +84,8 @@ class ReplayExtractor:
             data = json.loads(answer.read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:
             raise MissingReply(f"no usable answer: {answer.name}") from error
-        if not isinstance(data, dict):
-            raise MissingReply(f"not a JSON object: {answer.name}")
+        # The API enforces the schema; here a wrong shape would import as "0 changes" and mark the note prepared.
+        if not isinstance(data, dict) or any(not isinstance(data.get(key), list)
+                                             for key in schema.get("required", ())):
+            raise MissingReply(f"not the JSON object the schema describes: {answer.name}")
         return JsonReply(data=data, input_tokens=0, output_tokens=0)

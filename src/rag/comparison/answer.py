@@ -40,9 +40,12 @@ COMPACT_NOTE = ("This range is wide, so new and changed items outside the questi
                 "describe them only as far as their names say, adding no detail. Keep each Removed and Deprecated "
                 "bullet to one short line.")
 # Words of the area names too general to tie a question's topic to an area.
+# Words of the area names that don't name the area on their own: common words, and words of product names such as
+# "Content Server" / "Content Management" ("content"), "folder view" ("view"), "the rest" ("rest"), "Records Center"
+# ("center"); the area is still found by its other words (Aviator, Smart, API, Archive).
 _GENERIC_AREA_WORDS = frozenset({"and", "other", "user", "interface", "management", "business", "applications",
                                  "processes", "development", "configuration", "deployment", "upgrade", "compliance",
-                                 "storage", "authentication"})
+                                 "storage", "authentication", "content", "view", "rest", "center"})
 
 logger = logging.getLogger(__name__)
 

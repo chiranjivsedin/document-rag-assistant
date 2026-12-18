@@ -16,7 +16,7 @@ from pathlib import Path
 
 from rag.comparison.extract import PREPARATION_RUNNING_ELSEWHERE, pending_files, prepare_file, select_files
 from rag.comparison.model import extraction_fingerprint
-from rag.comparison.offline import ReplayExtractor, export_file, folder_name
+from rag.comparison.offline import ReplayExtractor, check_folder, export_file, folder_name
 from rag.config import get_settings
 from rag.dms.tags import TagRepository
 from rag.health import check_extraction_services
@@ -62,6 +62,11 @@ def main() -> int:
     with lock:
         for file in chosen:
             folder = args.out_dir / folder_name(file)
+            problem = check_folder(folder, file, documents_dir)
+            if problem:
+                failed += 1
+                print(f"{file.source} · FAILED: {problem}")
+                continue
             result = prepare_file(file, documents_dir, store, ReplayExtractor(folder), stamp, versions)
             if result.error:
                 failed += 1

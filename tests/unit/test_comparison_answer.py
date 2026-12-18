@@ -1,3 +1,4 @@
+import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from rag.comparison.answer import (NOTHING_PREPARED, PLATFORM_CAVEAT, Coverage, coverage_line, item_documents,
@@ -277,3 +278,23 @@ def test_a_declined_answer_still_raises():
 
     with pytest.raises(ClaudeIncomplete):
         write_answer(QUERY, ITEMS, PLATFORMS, COVERAGE, CutOffModel(responses=["x"], reason="refusal"))
+
+
+@pytest.mark.parametrize("topic", ["What changed in Content Server", "Content Management", "the rest of the changes",
+                                   "changes in the folder view", "Records Center"])
+def test_product_and_common_words_name_no_area(topic):
+    from rag.comparison.answer import topic_areas
+
+    assert "Content Aviator & AI" not in topic_areas(topic)
+    assert "REST API & development" not in topic_areas(topic)
+    assert "Smart View & user interface" not in topic_areas(topic)
+    assert "Archive Center & storage" not in topic_areas(topic)
+
+
+def test_area_names_still_select_their_area():
+    from rag.comparison.answer import topic_areas
+
+    assert topic_areas("Smart View changes") == {"Smart View & user interface"}
+    assert topic_areas("Aviator") == {"Content Aviator & AI"}
+    assert topic_areas("REST API changes") == {"REST API & development"}
+    assert topic_areas("Archive Center") == {"Archive Center & storage"}
