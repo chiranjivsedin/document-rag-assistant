@@ -62,6 +62,50 @@ Never automatic. With `LLM_PROVIDER=anthropic` and a key, preview then run:
 
 The 24.4 notes (63 pages) cost $0.88; all 36 notes about $23 (the calibrated estimate, which errs high: most of the older notes are short). Or press **Prepare** on the Documents screen (admin key).
 
+### Without the API: a Claude subscription (development only)
+
+The same extraction can be done in a Claude session instead of through the paid API, for example Claude Code on a
+team plan (this is how the library's 36 notes were prepared on 2026-12-18). The app does everything except the
+model's part: it writes the same 12-page tasks the API route would send, and reads the answers back through the
+same checks and storage.
+
+```bash
+# 1. Export: one task per 12-page batch (one page of overlap), plus SYSTEM_PROMPT.md and schema.json.
+.venv/Scripts/python.exe scripts/prepare_offline.py export ../offline-extraction --only "24.4/release-notes"
+# 2. Answer: for each <folder>/pages-NNNN-NNNN.txt, write pages-NNNN-NNNN.json beside it: the JSON object that
+#    schema.json describes, following SYSTEM_PROMPT.md, with the model EXTRACTION_MODEL names (claude-opus-5-5).
+# 3. Import: checks every row exactly as the API route does and stores the file's rows in one transaction.
+.venv/Scripts/python.exe scripts/prepare_offline.py import ../offline-extraction --only "24.4/release-notes"
+```
+
+- **Step 2 in Claude Code:** give one subagent one release-note folder, telling it to read `SYSTEM_PROMPT.md` and
+  `schema.json`, then answer every `.txt` task in its folder as a `.json` file. Four at a time worked well; all 36
+  notes took about 4.8M tokens of the plan's usage, and no row was dropped.
+- **Missing or broken answers:** a file with a missing or non-JSON answer is reported as failed and keeps its old
+  rows; answer the batch again and re-run `import`. `import` prints each file's changes, platform rows and dropped
+  rows (rows whose quote isn't on its page, and the other checks in step 3 of the API route).
+- **No preview needed:** without `--only`, both steps take every note still to prepare (as `extract_changes.py`
+  lists them). Rows are stamped as if the API had extracted them, so `extract_changes.py` then shows 0 files.
+- **Keep the export folder outside the repository and off shared drives:** the tasks hold licensed release-note
+  text. It is not needed after the import.
+- **Subscription terms:** a personal or team Claude plan is for people working interactively. Use this route for
+  development and preparation by the team, not as the production service; the deployed app's Chat still calls the
+  API.
+
+### Copying prepared notes to another database
+
+Only three tables hold the prepared notes, so a server that already has the documents needs just these:
+
+```bash
+export MSYS_NO_PATHCONV=1
+docker exec rag-postgres pg_dump -U rag -d rag -Fc -t release_changes -t platform_support -t prepared_files -f /tmp/comparison.dump
+docker cp rag-postgres:/tmp/comparison.dump comparison.dump
+# on the server, after a backup of the same three tables:
+pg_restore --clean --if-exists --no-owner --single-transaction -d rag comparison.dump
+```
+
+`GET /comparison/status` on the server should then list nothing to prepare. No restart is needed.
+
 ## 4. Back up, and move to another machine
 
 The documents folder and the database belong together: the database refers to each file by its path, and
