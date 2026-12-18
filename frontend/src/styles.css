@@ -2762,3 +2762,19 @@ textarea {
     text-align: left;
   }
 }
+
+/* Pages of a long list (the document library). */
+.pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.pagination-status {
+  font-size: 14px;
+  color: var(--text-3);
+  min-width: 8ch;
+  text-align: center;
+}

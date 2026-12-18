@@ -20,5 +20,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["src/test-setup.ts"],
+    // The default 5 s is too tight for the UI tests that type whole questions key by key when every test file runs
+    // at once on a 4-core laptop; a test that hangs still fails.
+    testTimeout: 15_000,
   },
 });

@@ -153,7 +153,7 @@ describe("ChatPage: asking", () => {
     expect(screen.getByText("Answered by gemma3:4b in 18.4 s")).toBeTruthy();
     expect(scopeChips()).toEqual(["product Acme DMS", "version 1.0", "top 3"]); // labels from the lists
     expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe(""); // ready for the next question
-  });
+  }); // types a question and picks three filters: ~3.5 s alone, more when every test file runs at once (testTimeout)
 
   it("leaves out filters left at Any", async () => {
     const { requests } = answer(ANSWERED);

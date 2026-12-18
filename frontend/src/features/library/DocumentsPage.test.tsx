@@ -568,3 +568,53 @@ describe("tags", () => {
     expect((await within(editor).findByRole("alert")).textContent).toContain("Module takes one value only.");
   });
 });
+
+describe("pages", () => {
+  const MANY = Array.from({ length: 30 }, (_, n) =>
+    doc({ id: `id-${n}`, source: `acme/1.0/notes/file-${String(n).padStart(2, "0")}.md`,
+      filename: `file-${String(n).padStart(2, "0")}.md`, product: "acme", version: "1.0", doc_type: "notes" }));
+  const names = () => rows().map((r) => within(r).getByRole("strong").textContent);
+
+  it("shows 25 documents a page, moves between pages and can show more a page", async () => {
+    server({ "GET /documents": list(...MANY) });
+    render(<DocumentsPage active />);
+    await screen.findByText("file-00.md");
+    const pages = screen.getByRole("navigation", { name: "Document pages" });
+
+    expect(rows()).toHaveLength(25);
+    expect(screen.getByText(/Showing 1–25 of 30 documents/)).toBeTruthy();
+    expect(within(pages).getByText("Page 1 of 2")).toBeTruthy();
+    expect((within(pages).getByRole("button", { name: "‹ Previous" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await userEvent.click(within(pages).getByRole("button", { name: "Next ›" }));
+    expect(names()[0]).toBe("file-25.md");
+    expect(rows()).toHaveLength(5);
+    expect(screen.getByText(/Showing 26–30 of 30 documents/)).toBeTruthy();
+    expect((within(pages).getByRole("button", { name: "Next ›" }) as HTMLButtonElement).disabled).toBe(true);
+
+    await userEvent.selectOptions(within(pages).getByRole("combobox", { name: "Documents per page" }), "50");
+    expect(rows()).toHaveLength(30);
+    expect(screen.queryByRole("navigation", { name: "Document pages" })).toBeTruthy(); // still there to go back to 25
+  });
+
+  it("goes back to the first page when the search changes, and counts only matching documents", async () => {
+    server({ "GET /documents": list(...MANY, INDEXED) });
+    render(<DocumentsPage active />);
+    await screen.findByText("file-00.md");
+    await userEvent.click(screen.getByRole("button", { name: "Next ›" }));
+    expect(names()[0]).toBe("file-25.md");
+
+    await userEvent.click(screen.getByRole("searchbox", { name: "Search documents" }));
+    await userEvent.paste("file-");
+    expect(names()[0]).toBe("file-00.md");
+    expect(screen.getByText(/Showing 1–25 of 30 matching documents \(31 in total\)/)).toBeTruthy();
+  });
+
+  it("has no page controls when everything fits on one page", async () => {
+    server({ "GET /documents": list(INDEXED, PENDING) });
+    render(<DocumentsPage active />);
+    await screen.findByText("Release Notes.pdf");
+    expect(screen.queryByRole("navigation", { name: "Document pages" })).toBeNull();
+    expect(screen.getByText(/Showing 2 of 2 documents/)).toBeTruthy();
+  });
+});

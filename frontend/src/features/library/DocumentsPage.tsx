@@ -5,6 +5,7 @@ import { BUILTIN_KEYS, type DocumentRecord, type DocumentStatus, type TagCategor
 import { describeError, ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { FilterChips, type FilterSelection } from "../../components/FilterChips";
 import { AlertIcon, CheckIcon, IndexIcon, RetryIcon } from "../../components/Icons";
+import { PAGE_SIZES, pageOf, Pagination } from "../../components/Pagination";
 import { type DeleteOutcome, DocumentTable } from "./DocumentTable";
 import { useTags } from "../tags/useTags";
 import { isWaiting, matchesSearch, STATUS_LABELS } from "./format";
@@ -35,6 +36,8 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
   const [statusFilter, setStatusFilter] = useState<DocumentStatus | "all">("all");
   const [notice, setNotice] = useState<Notice>(null);
   const [starting, setStarting] = useState(false);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(PAGE_SIZES[0]);
 
   const documents = useMemo(() => (state.kind === "loaded" ? state.documents : []), [state]);
   const shown = documents.filter(
@@ -47,6 +50,9 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
         return codes.length === 0 || codes.some((code) => hasTag(d, category, code));
       }),
   );
+  // A page past the end (e.g. after a deletion) shows the last page.
+  const current = pageOf(shown, page, pageSize);
+  const first = (current.page - 1) * pageSize + 1;
   const counts = {
     total: documents.length,
     indexed: documents.filter((d) => d.status === "indexed").length,
@@ -135,13 +141,19 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
               placeholder="Search name, path, product, version or type"
               aria-label="Search documents"
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setPage(1);
+              }}
             />
             <select
               className="select-field"
               aria-label="Filter by status"
               value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value as DocumentStatus | "all")}
+              onChange={(event) => {
+                setStatusFilter(event.target.value as DocumentStatus | "all");
+                setPage(1);
+              }}
             >
               <option value="all">All statuses</option>
               {(Object.keys(STATUS_LABELS) as DocumentStatus[]).map((status) => (
@@ -171,7 +183,10 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
           label="Filter documents"
           categories={tags.categories}
           selected={tagFilter}
-          onChange={setTagFilter}
+          onChange={(selection) => {
+            setTagFilter(selection);
+            setPage(1);
+          }}
           alwaysShown={ALWAYS_SHOWN}
           includeRetired
         />
@@ -211,11 +226,14 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
         {shown.length > 0 && (
           <>
             <p className="hint library-shown">
-              Showing {shown.length} of {documents.length} {documents.length === 1 ? "document" : "documents"}
+              {shown.length > pageSize
+                ? `Showing ${first}–${first + current.items.length - 1} of ${shown.length}` +
+                  (shown.length < documents.length ? ` matching documents (${documents.length} in total)` : " documents")
+                : `Showing ${shown.length} of ${documents.length} ${documents.length === 1 ? "document" : "documents"}`}
               {counts.waiting > 0 && active ? " · checking indexing progress every few seconds" : ""}
             </p>
             <DocumentTable
-              documents={shown}
+              documents={current.items}
               categories={tags.categories}
               onDeleted={deleted}
               onTagsSaved={(document) => {
@@ -223,6 +241,19 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
                 setNotice({ kind: "ok", text: `Saved the tags of ${document.filename}.` });
               }}
             />
+            {shown.length > PAGE_SIZES[0] && (
+              <Pagination
+                label="Document pages"
+                page={current.page}
+                pageCount={current.pageCount}
+                pageSize={pageSize}
+                onPage={setPage}
+                onPageSize={(size) => {
+                  setPageSize(size);
+                  setPage(1);
+                }}
+              />
+            )}
           </>
         )}
       </section>
