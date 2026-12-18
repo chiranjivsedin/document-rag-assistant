@@ -209,3 +209,71 @@ def test_prompt_names_the_only_markdown_the_answer_view_shows():
     assert "Use only `## ` headings and `- ` bullet lines" in prompt
     assert "no bold, italics, tables, numbered or nested lists, and no other heading levels" in prompt
     assert "Write Markdown sections" not in prompt
+
+
+WIDE = ITEMS + [item("new", "22.4", "Faceted browsing", area="Search"),
+                item("changed", "23.1", "Teams tab", area="Microsoft 365 / Office / Teams / Outlook")]
+
+
+def test_a_wide_range_sends_new_and_changed_items_by_name_only(monkeypatch):
+    from rag.comparison import answer
+
+    monkeypatch.setattr(answer, "COMPACT_ABOVE", 3)
+    model = RecordingModel(responses=["Fine [1]."], prompts=[])
+    write_answer(QUERY, WIDE, PLATFORMS, COVERAGE, model)
+    prompt = model.prompts[0]
+    # removals and deprecations keep their summaries: an upgrade depends on them
+    assert "[1] Tempo Box integration (removed in 22.4): Tempo Box integration summary." in prompt
+    assert "Classic View summary." in prompt
+    # new and changed items go by name and version only
+    assert "Navigation menu (new in 21.4)" in prompt and "Navigation menu summary." not in prompt
+    assert "Teams tab (changed in 23.1)" in prompt and "Teams tab summary." not in prompt
+    assert "by name only" in prompt
+
+
+def test_a_narrow_range_keeps_every_summary(monkeypatch):
+    from rag.comparison import answer
+
+    monkeypatch.setattr(answer, "COMPACT_ABOVE", len(WIDE))
+    model = RecordingModel(responses=["Fine [1]."], prompts=[])
+    write_answer(QUERY, WIDE, PLATFORMS, COVERAGE, model)
+    assert "Navigation menu summary." in model.prompts[0] and "by name only" not in model.prompts[0]
+
+
+def test_a_wide_range_keeps_full_detail_for_the_area_the_question_names(monkeypatch):
+    from rag.comparison import answer
+
+    monkeypatch.setattr(answer, "COMPACT_ABOVE", 3)
+    model = RecordingModel(responses=["Fine [1]."], prompts=[])
+    query = ComparisonQuery(low="16.2", high="24.4", topic="Search changes", only=None)
+    write_answer(query, WIDE, PLATFORMS, COVERAGE, model)
+    prompt = model.prompts[0]
+    assert "Search filters summary." in prompt and "Faceted browsing summary." in prompt  # the Search area
+    assert "Navigation menu summary." not in prompt  # other areas stay short
+    teams = ComparisonQuery(low="16.2", high="24.4", topic="Teams", only=None)
+    write_answer(teams, WIDE, PLATFORMS, COVERAGE, model)
+    assert "Teams tab summary." in model.prompts[1] and "Search filters summary." not in model.prompts[1]
+
+
+class CutOffModel(FakeListChatModel):
+    reason: str = "max_tokens"
+
+    def _call(self, *args, **kwargs):
+        from rag.claude import ClaudeIncomplete
+
+        raise ClaudeIncomplete("cut off", self.reason, 1000, 16000)
+
+
+def test_an_answer_cut_off_by_the_model_falls_back_to_the_plain_list():
+    result = write_answer(QUERY, ITEMS, PLATFORMS, COVERAGE, CutOffModel(responses=["x"]))
+    assert "- Tempo Box integration: Tempo Box integration summary. (22.4) [1]" in result.text
+    assert result.model_used is False and len(result.sources) == len(ITEMS)
+
+
+def test_a_declined_answer_still_raises():
+    import pytest
+
+    from rag.claude import ClaudeIncomplete
+
+    with pytest.raises(ClaudeIncomplete):
+        write_answer(QUERY, ITEMS, PLATFORMS, COVERAGE, CutOffModel(responses=["x"], reason="refusal"))

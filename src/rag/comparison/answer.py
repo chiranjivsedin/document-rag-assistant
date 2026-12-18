@@ -4,6 +4,8 @@
 Items are numbered [1], [2]... in the order they are given (removed, deprecated, then new and changed by area), like
 the passages of an ordinary answer; only cited items become sources, renumbered in order of first citation."""
 
+import logging
+import re
 from dataclasses import dataclass
 
 from langchain_core.documents import Document
@@ -11,6 +13,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
+from rag.claude import ClaudeIncomplete
 from rag.comparison.merge import Item, PlatformDiff
 from rag.comparison.model import AREAS
 from rag.comparison.question import ComparisonQuery
@@ -27,6 +30,21 @@ NO_CHANGES = "The prepared release notes list no matching changes in this range.
 # When one end has no platform list, only the other end's entries in these categories are shown (matched as words
 # within the category name, which extraction writes in plain text, e.g. "Operating systems").
 KEY_PLATFORM_CATEGORIES = ("operating system", "database", "application server", "java")
+
+# Above this many items, new and changed items go to the model by name only (removals and deprecations, and the
+# areas the question names, keep their summaries): the answer gives only a few highlights per area, and a wide range
+# (16.2 -> 26.4: 2,700 items, ~90% new or changed) would otherwise cost ~125K input tokens and risk a cut-off answer.
+# 23.4 -> 24.4 (425 items) stays in full.
+COMPACT_ABOVE = 500
+COMPACT_NOTE = ("This range is wide, so new and changed items outside the question's topic are given by name only: "
+                "describe them only as far as their names say, adding no detail. Keep each Removed and Deprecated "
+                "bullet to one short line.")
+# Words of the area names too general to tie a question's topic to an area.
+_GENERIC_AREA_WORDS = frozenset({"and", "other", "user", "interface", "management", "business", "applications",
+                                 "processes", "development", "configuration", "deployment", "upgrade", "compliance",
+                                 "storage", "authentication"})
+
+logger = logging.getLogger(__name__)
 
 _REMOVAL_STATUSES = ("removed", "deprecated")
 _CHANGE_STATUSES = ("new", "changed")
@@ -77,7 +95,15 @@ def write_answer(query: ComparisonQuery, items: list[Item], platforms: PlatformD
     docs = item_documents(items)
     opening = coverage_line(coverage, query.low, query.high)
     if chat_model is not None and items:
-        reply = _chain(chat_model).invoke(_inputs(query, items, platforms, opening))
+        try:
+            reply = _chain(chat_model).invoke(_inputs(query, items, platforms, opening))
+        except ClaudeIncomplete as error:
+            if error.reason != "max_tokens":
+                raise
+            # The answer was paid for but cut off: show the plain list rather than an error.
+            logger.warning("The comparison answer %s -> %s (%d items) was cut off; showing the plain list",
+                           query.low, query.high, len(items))
+            reply = ""
         text = tidy_citations(reply, len(items)).strip()
         if not has_no_words(text):
             text, order = renumber_citations(text)
@@ -183,6 +209,18 @@ def _prompt_line(number: int, item: Item, low: str, high: str) -> str:
     else:
         when = f"{item.status} in {item.versions[0]}"
     return f"[{number}] {item.subject} ({when}): {item.summary}"
+
+
+def _short_prompt_line(number: int, item: Item, low: str, high: str) -> str:
+    return f"[{number}] {item.subject} ({item.status} in {item.versions[0]})"
+
+
+def topic_areas(topic: str) -> set[str]:
+    """The areas a question's topic names, by a shared word (e.g. "Search changes" -> Search, "Teams" -> Microsoft
+    365 / Office / Teams / Outlook); none for a general topic such as "what changed"."""
+    words = set(re.findall(r"[a-z0-9]+", topic.lower()))
+    return {area for area in AREAS
+            if words & (set(re.findall(r"[a-z0-9]+", area.lower())) - _GENERIC_AREA_WORDS)}
 
 
 def _sections(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, line, counts: bool) -> list[str]:
@@ -297,14 +335,23 @@ def _focus(query: ComparisonQuery) -> str:
 
 
 def _inputs(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, opening: str) -> dict:
+    compact = len(items) > COMPACT_ABOVE
+    full_areas = topic_areas(query.topic) if compact else set()
+
+    def line(number: int, item: Item, low: str, high: str) -> str:
+        if compact and item.status in _CHANGE_STATUSES and item.area not in full_areas:
+            return _short_prompt_line(number, item, low, high)
+        return _prompt_line(number, item, low, high)
+
+    focus = "\n".join(part for part in (_focus(query), COMPACT_NOTE if compact else "") if part)
     return {
         "caveat": "\n".join(platform_notice(platforms, query.low, query.high)),
         "hint": f"{_hint_area(items)} changes between {query.low} and {query.high}",
         "low": query.low,
         "high": query.high,
         "coverage": opening,
-        "focus": _focus(query),
-        "items": "\n".join(_sections(query, items, platforms, _prompt_line, counts=True)).rstrip(),
+        "focus": focus,
+        "items": "\n".join(_sections(query, items, platforms, line, counts=True)).rstrip(),
     }
 
 
