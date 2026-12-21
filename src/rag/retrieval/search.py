@@ -23,7 +23,8 @@ CANDIDATES_PER_RESULT = 4
 # (Jaccard, the "Section:" label left out) count as one. Measured on the 28-question test over the whole library
 # (2026-12-04): copies of a passage scored 0.97-1.0, different passages almost never 0.9 or more.
 DUPLICATE_SIMILARITY = 0.9
-_SECTION_LABEL = re.compile(r"^Section:[^\n]*\n")
+# The labels ingestion puts before a chunk's text (ingestion.chunking): its document (CHUNK_CONTEXT) and section.
+_SECTION_LABEL = re.compile(r"^(?:Document:[^\n]*\n)?(?:Section:[^\n]*\n)?")
 _WORD = re.compile(r"[a-z0-9]+")
 _NUMERIC_VERSION = re.compile(r"\d+(?:\.\d+)*")
 

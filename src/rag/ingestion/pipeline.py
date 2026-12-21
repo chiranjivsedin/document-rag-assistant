@@ -22,8 +22,11 @@ def index_fingerprint(settings: Settings) -> str:
 
     A file whose chunks hold another value is re-processed, so changing the model, the chunk settings or the
     chunking code re-indexes everything on the next run. (The column keeps its name, so existing tables work.)
+    CHUNK_CONTEXT adds "/context" only when on, so an index built without it keeps its fingerprint.
     """
-    return f"{settings.embedding_model};chunks=v{CHUNKING_VERSION}/{settings.chunk_size}/{settings.chunk_overlap}"
+    context = "/context" if settings.chunk_context else ""
+    return (f"{settings.embedding_model};chunks=v{CHUNKING_VERSION}/{settings.chunk_size}/{settings.chunk_overlap}"
+            f"{context}")
 
 
 @dataclass
@@ -60,7 +63,8 @@ def ingest(
             report.unchanged.append(source)
             continue
 
-        chunks = split_documents(load_file(path, documents_dir), settings.chunk_size, settings.chunk_overlap)
+        chunks = split_documents(load_file(path, documents_dir), settings.chunk_size, settings.chunk_overlap,
+                                 settings.chunk_context)
         for chunk in chunks:
             chunk.metadata["embedding_model"] = fingerprint
 

@@ -25,6 +25,8 @@ def check_services(settings: Settings, need_chat_model: bool) -> list[str]:
         problems += _claude_problems(settings)
     if settings.embedding_provider == "voyage":
         problems += _voyage_problems(settings)
+    if settings.embedding_provider == "fastembed" and find_spec("fastembed") is None:
+        problems.append("The fastembed package is not installed. Run: pip install -e \".[local]\"")
     if settings.vector_store == "pgvector":
         problems += _database_problems(settings.database_url)
     return problems

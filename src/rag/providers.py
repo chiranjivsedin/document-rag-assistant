@@ -92,6 +92,10 @@ def get_embeddings(settings: Settings) -> Embeddings:
         from rag.voyage import voyage_embeddings
 
         return voyage_embeddings(settings.voyage_api_key, settings.embedding_model)
+    if settings.embedding_provider == "fastembed":
+        from rag.local_embeddings import LocalEmbeddings
+
+        return LocalEmbeddings(settings.embedding_model, settings.embedding_cache_dir, settings.embedding_threads)
     raise ValueError(f"Unsupported embedding provider: {settings.embedding_provider!r}")
 
 

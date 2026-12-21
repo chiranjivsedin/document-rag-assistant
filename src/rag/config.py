@@ -7,8 +7,10 @@ from dataclasses import dataclass, field
 from dotenv import load_dotenv
 
 SUPPORTED_LLM_PROVIDERS = {"ollama", "anthropic"}
-SUPPORTED_EMBEDDING_PROVIDERS = {"ollama", "voyage"}  # Anthropic offers no embeddings; Voyage AI is hosted
-DEFAULT_EMBEDDING_MODELS = {"ollama": "nomic-embed-text", "voyage": "voyage-4"}
+# Anthropic offers no embeddings. Voyage AI is hosted (key); "fastembed" runs an open-source model inside this
+# process (no key, no separate service: rag.local_embeddings).
+SUPPORTED_EMBEDDING_PROVIDERS = {"ollama", "voyage", "fastembed"}
+DEFAULT_EMBEDDING_MODELS = {"ollama": "nomic-embed-text", "voyage": "voyage-4", "fastembed": "BAAI/bge-base-en-v1.5"}
 SUPPORTED_VECTOR_STORES = {"pgvector"}
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "anthropic": "claude-opus-5-5"}
@@ -53,6 +55,13 @@ class Settings:
     extraction_model: str = "claude-opus-5-5"
     # With EMBEDDING_PROVIDER=voyage: the Voyage AI API key. Kept out of repr().
     voyage_api_key: str | None = field(default=None, repr=False)
+    # Start each chunk with a line naming its document, product, version and type (ingestion.chunking); part of
+    # the index fingerprint only when on, so turning it on re-indexes and leaving it off changes nothing.
+    chunk_context: bool = False
+    # With EMBEDDING_PROVIDER=fastembed: where the model files are kept (None = fastembed's own cache folder; set it
+    # on a server that can't download them, after copying them there) and how many CPU threads to use (None = all).
+    embedding_cache_dir: str | None = None
+    embedding_threads: int | None = None
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -91,6 +100,9 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         anthropic_api_key=(env.get("ANTHROPIC_API_KEY") or "").strip() or None,
         extraction_model=(env.get("EXTRACTION_MODEL") or "").strip() or "claude-opus-5-5",
         voyage_api_key=(env.get("VOYAGE_API_KEY") or "").strip() or None,
+        chunk_context=_bool(env, "CHUNK_CONTEXT", False),
+        embedding_cache_dir=(env.get("EMBEDDING_CACHE_DIR") or "").strip() or None,
+        embedding_threads=_int(env, "EMBEDDING_THREADS", 0) or None,
     )
     _validate(settings)
     return settings
@@ -166,5 +178,7 @@ def _validate(s: Settings) -> None:
         raise ValueError("PREFERRED_DOC_TYPE_MAX_GAP must be a cosine distance from 0 to 2")
     if s.hybrid_rrf_k < 0:
         raise ValueError("HYBRID_RRF_K must be 0 or more")
+    if s.embedding_threads is not None and s.embedding_threads < 0:
+        raise ValueError("EMBEDDING_THREADS must be 0 (all CPU threads) or more")
     if s.max_upload_mb <= 0:
         raise ValueError("MAX_UPLOAD_MB must be greater than 0")

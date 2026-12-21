@@ -7,6 +7,11 @@ Each chunk keeps the metadata (including `page`) of the page it starts on.
 Each chunk also starts with the numbered section headings it falls under, e.g.
 "Section: 2 About Documentum Server 23.4 > 2.1 New features", so a chunk from the middle of a section (say,
 the top of the next page) still says what the section is about, both to the embedding and to the model.
+
+With `context` (setting CHUNK_CONTEXT) a chunk first names its document, e.g.
+"Document: Documentum Content Management 26.4 - Server DQL Reference Guide | Product: documentum | Version: 26.4 |
+Type: developer-guide", so a passage says which product and version it describes even when its own text doesn't
+(the guides of different products and versions use much the same words).
 """
 
 import re
@@ -35,22 +40,25 @@ CHAPTER = re.compile(r"Chapter[ \t]+(\d{1,2})")
 # every jump of 4 or more was a version table or revision-history row in the release notes.
 MAX_CHAPTER_JUMP = 3
 SECTION_PREFIX = "Section: "
+DOCUMENT_PREFIX = "Document: "
 
 
-def split_documents(docs: list[Document], chunk_size: int, chunk_overlap: int) -> list[Document]:
+def split_documents(docs: list[Document], chunk_size: int, chunk_overlap: int,
+                    context: bool = False) -> list[Document]:
     """Split each file's documents (its pages, in order) into chunks numbered from 0 within that file.
 
     Consecutive documents with the same `source` are one file. Each chunk gets the metadata of the page it
     starts on plus its `chunk` number, and is prefixed with the section it belongs to when the file has numbered
-    headings (see the module docstring)."""
+    headings, and with `context` by the line naming its document (see the module docstring)."""
     splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
     chunks = []
     for _, pages in groupby(docs, key=lambda doc: doc.metadata.get("source")):
-        chunks.extend(_split_file(list(pages), splitter))
+        chunks.extend(_split_file(list(pages), splitter, context))
     return chunks
 
 
-def _split_file(pages: list[Document], splitter: RecursiveCharacterTextSplitter) -> list[Document]:
+def _split_file(pages: list[Document], splitter: RecursiveCharacterTextSplitter,
+                context: bool = False) -> list[Document]:
     pages = [page for page in pages if not is_table_of_contents(page.page_content)]
     if not pages:
         return []
@@ -61,6 +69,7 @@ def _split_file(pages: list[Document], splitter: RecursiveCharacterTextSplitter)
         offset += len(page.page_content) + 1
     text = "\n".join(page.page_content for page in pages)
     headings = find_headings([page.page_content for page in pages])
+    header = f"{document_line(pages[0].metadata)}\n" if context else ""
 
     chunks, search_from = [], 0
     for number, piece in enumerate(splitter.split_text(text)):
@@ -70,9 +79,18 @@ def _split_file(pages: list[Document], splitter: RecursiveCharacterTextSplitter)
         search_from = start + 1
         page = pages[bisect_right(page_starts, start) - 1]
         section = section_at(headings, start)
-        content = f"{SECTION_PREFIX}{section}\n{piece}" if section else piece
+        content = header + (f"{SECTION_PREFIX}{section}\n{piece}" if section else piece)
         chunks.append(Document(page_content=content, metadata={**page.metadata, "chunk": number}))
     return chunks
+
+
+def document_line(metadata: dict) -> str:
+    """"Document: <file name without extension> | Product: .. | Version: .. | Type: ..", leaving out unknown parts."""
+    source = str(metadata.get("source") or "")
+    title = source.replace("\\", "/").rsplit("/", 1)[-1].rsplit(".", 1)[0]
+    parts = [title] + [f"{label}: {metadata[key]}" for label, key in
+                       (("Product", "product"), ("Version", "version"), ("Type", "doc_type")) if metadata.get(key)]
+    return DOCUMENT_PREFIX + " | ".join(part for part in parts if part)
 
 
 def is_table_of_contents(page: str) -> bool:
