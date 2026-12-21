@@ -148,11 +148,16 @@ def model_errors() -> tuple[type[Exception], ...]:
     """Exceptions meaning the model service was reached but the call failed (e.g. not enough memory, a bad API
     key, rate limits, or Claude declining)."""
     import httpx
-    from ollama import ResponseError
 
     from rag.claude import ClaudeIncomplete
 
-    errors: tuple[type[Exception], ...] = (ResponseError, httpx.HTTPError, ClaudeIncomplete)
+    errors: tuple[type[Exception], ...] = (httpx.HTTPError, ClaudeIncomplete)
+    try:  # a Claude-only server doesn't install the ollama package
+        from ollama import ResponseError
+    except ImportError:
+        pass
+    else:
+        errors += (ResponseError,)
     anthropic = _anthropic()
     if anthropic is not None:
         errors += (anthropic.APIStatusError, anthropic.APITimeoutError)
