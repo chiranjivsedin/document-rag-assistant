@@ -400,6 +400,9 @@ describe("ChatPage: waiting and cancelling", () => {
     const status = screen.getByRole("status");
     expect(status.textContent).toContain("Searching your documents and writing the answer");
     expect(status.textContent).toMatch(/\d+ s/);
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+    // no fixed timing claims while waiting: they go stale when the setup changes
+    expect(screen.queryByText(/seconds|minute|laptop|CPU/)).toBeNull();
     await userEvent.type(screen.getByLabelText("Question"), "Another?");
     expect((screen.getByRole("button", { name: "Ask" }) as HTMLButtonElement).disabled).toBe(true);
   });

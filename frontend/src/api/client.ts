@@ -78,7 +78,7 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   throw failure(response, body);
 }
 
-/** POST /chat. Takes 15–60 s on a laptop CPU; abort `signal` to stop waiting (the server still finishes). */
+/** POST /chat. Can take a while (retrieval plus a model call); abort `signal` to stop waiting (the server still finishes). */
 export async function postChat(request: ChatRequest, signal?: AbortSignal): Promise<ChatResponse> {
   const response = await send("/chat", {
     method: "POST",

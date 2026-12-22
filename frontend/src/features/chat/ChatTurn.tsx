@@ -91,7 +91,6 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
             <span />
             <span />
           </div>
-          <p className="hint">Answers can take a minute or more on a laptop CPU.</p>
         </div>
       )}
 
