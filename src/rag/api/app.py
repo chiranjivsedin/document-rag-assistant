@@ -16,18 +16,19 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langchain_core.documents import Document
 
-from rag.api.auth import RequireSignIn, auth_routes, current_user
+from rag.api.auth import RequireSignIn, auth_routes, current_user, require_role
 from rag.api.comparison import comparison_routes
 from rag.api.documents import UploadSizeLimit, document_routes
 from rag.api.errors import backend_failure
 from rag.api.frontend import serve_frontend
 from rag.api.jobs import IngestJob, IngestJobs, JobAlreadyRunning, PrepareJobs
 from rag.api.tags import tag_routes
+from rag.api.users import user_routes
 from rag.api.schemas import (
     ChatRequest,
     ChatResponse,
@@ -39,6 +40,7 @@ from rag.api.schemas import (
     IngestJobResponse,
     IngestReportBody,
 )
+from rag.auth.manage import UserAdmin
 from rag.auth.sessions import Authenticator
 from rag.auth.store import UserStore
 from rag.comparison.answer import Coverage
@@ -76,7 +78,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     """Build the app. `services`, `library`, `tags`, `change_store` and `auth` can be passed in prebuilt (tests);
     otherwise they are built on first use."""
     settings = settings or get_settings()
-    app = FastAPI(title="Docs Assistant API", version="0.1.0")
+    # require_role runs before every API route: users with the role "user" may use only rag.api.auth.USER_ROUTES.
+    app = FastAPI(title="Docs Assistant API", version="0.1.0", dependencies=[Depends(require_role)])
     app.state.settings = settings
     # Added before CORS, so CORS stays the outer layer and its headers reach the browser on a 413 (and 401) too.
     app.add_middleware(UploadSizeLimit, max_upload_mb=settings.max_upload_mb)
@@ -88,7 +91,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         CORSMiddleware,
         allow_origins=list(settings.api_cors_origins),
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-        allow_headers=["Content-Type", "X-Admin-Key"],
+        allow_headers=["Content-Type"],
     )
 
     # Built on the first request that needs them, not at startup, so the API (and /health) still
@@ -343,7 +346,11 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             )
         return _job_body(job)
 
-    app.include_router(auth_routes(settings, get_auth))
+    def get_user_admin() -> UserAdmin:
+        return UserAdmin(get_auth().users)
+
+    app.include_router(auth_routes(settings, get_auth, get_user_admin))
+    app.include_router(user_routes(get_user_admin))
     app.include_router(document_routes(settings, get_library, jobs, start_indexing_if_idle))
     app.include_router(tag_routes(settings, get_tags))
     app.include_router(comparison_routes(settings, get_change_store, get_tags, jobs, prepare_jobs))

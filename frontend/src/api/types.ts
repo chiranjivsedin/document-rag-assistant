@@ -15,6 +15,24 @@ export interface CurrentUser {
   role: "user" | "admin";
 }
 
+/** GET /users (admin): one account. Never includes anything about its password. */
+export interface UserRecord {
+  id: number;
+  username: string;
+  display_name: string;
+  role: "user" | "admin";
+  active: boolean;
+  created_at: string | null;
+  last_login_at: string | null;
+}
+
+/** PATCH /users/{id}: what to change (at least one). */
+export interface UserChange {
+  display_name?: string;
+  role?: "user" | "admin";
+  active?: boolean;
+}
+
 /** What one ingestion run did; each list holds paths relative to the documents folder. */
 export interface IngestReport {
   added: string[];

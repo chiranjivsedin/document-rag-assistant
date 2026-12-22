@@ -182,6 +182,14 @@ export const SettingsIcon = () => (
 );
 
 /** The app mark: a rounded tile with an open page and a citation dot. */
+export const UsersIcon = () => (
+  <Icon>
+    <circle cx="9" cy="8.5" r="3.2" />
+    <path d="M3.5 19a5.5 5.5 0 0 1 11 0" />
+    <path d="M15.5 5.6a3.2 3.2 0 0 1 0 5.8M17 14.2A5.5 5.5 0 0 1 20.5 19" />
+  </Icon>
+);
+
 export function LogoMark({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false" className="logo-mark">

@@ -225,7 +225,7 @@ POST /documents  (multipart: file, product, version, doc_type, tag*)
  └─ 201 with the document and ingest_job_id
 
 GET /documents[?tag=category:code], GET /documents/{id}  → list_all() / get(), with tags, unlisted values, tag filter
-PUT /documents/{id}/tags                        → set_document_tags() (no admin key)
+PUT /documents/{id}/tags                        → set_document_tags() (administrators)
 GET /documents/{id}/file[?download=true]        → readable_file() (no links, one hard link) → FileResponse
 DELETE /documents/{id}                          → 409 if a job runs; else file → delete_chunks() → record
 
@@ -274,7 +274,7 @@ Every value a document is described with comes from a managed list, so nobody ty
 ```
 GET /tags                                       → TagRepository.categories(): all values, retired ones flagged
 POST /tags/categories, POST /tags/categories/{key}/values, PATCH /tags/values/{id}, DELETE /tags/values/{id}
- ├─ require_admin()                              api/tags.py  → 403 no ADMIN_KEY set, 401 missing/wrong X-Admin-Key
+ ├─ require_role (app-wide)                      api/auth.py  → 403 unless the signed-in user is an administrator
  └─ add_category() / add_value() / update_value() / delete_value()   → 409 duplicate or in use, 422 invalid, 404 unknown
 ```
 
@@ -283,14 +283,14 @@ POST /tags/categories, POST /tags/categories/{key}/values, PATCH /tags/values/{i
 - **Retire, don't delete.** `update_value(active=False)` hides a value from upload and tagging but documents keep it and filters still find it. `delete_value()` refuses a value a document row, a document's tags or a chunk (`database.column_has_value()`) still uses.
 - **A document's extra tags** are replaced as a whole by `set_document_tags()`: active values of extra categories, one per single-value category; a retired value the document already has may stay.
 - **Chat:** `service.tag_sources()` asks `sources_with_tags()` for the documents having, for every chosen category, one of its codes, and `retrieve()` limits both searches to those `source` paths (the vector store's `$in` filter, the keyword search's `= ANY`), next to the product / version / doc_type equality filters. An empty set answers "I don't know" without searching.
-- **The web app** loads the lists once (`TagsProvider`, `useTags()`), offers only their values in Upload, Documents, Chat and Release notes, and on the Tags screen asks for the admin key once per browser tab (kept in `sessionStorage`, sent only as the `X-Admin-Key` header).
+- **The web app** loads the lists once (`TagsProvider`, `useTags()`), offers only their values in Upload, Documents, Chat and Release notes, and shows the Tags screen only to administrators (the server refuses everyone else with 403).
 
 ## Workflow 5: Version comparison (`src/rag/comparison/`)
 
 "What changed between 16.2 and 24.4?" can't be answered from three retrieved passages: the answer is spread over dozens of release notes. So the notes are read once, and questions are answered from the stored result.
 
 ```
-scripts/extract_changes.py [--only SOURCE] [--limit N] [--yes]   or   POST /comparison/prepare (admin key)
+scripts/extract_changes.py [--only SOURCE] [--limit N] [--yes]   or   POST /comparison/prepare (administrators)
  ├─ ChangeStore.try_preparation_lock()      store.py     advisory lock: one run at a time across processes, else 409 / exit 1
  └─ prepare_changes()                       service.py
      ├─ pending_files()                     extract.py   content-management release-notes + cs-release-notes whose hash or fingerprint differs

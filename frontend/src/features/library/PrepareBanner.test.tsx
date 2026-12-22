@@ -1,10 +1,9 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ComparisonStatus, PrepareJob } from "../../api/types";
 import { PrepareBanner } from "./PrepareBanner";
-import { storeKey } from "../tags/adminKey";
 
 const PENDING: ComparisonStatus = {
   pending: [
@@ -45,15 +44,16 @@ function server(routes: Record<string, Handler | Handler[]>) {
 
 const json = (body: unknown, status = 200): Handler => () => Response.json(body, { status });
 
-beforeEach(() => {
-  storeKey(null); // the key a test typed may be kept in memory too
-  sessionStorage.clear();
-});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  sessionStorage.clear();
 });
+
+/** Press Prepare, then confirm the cost. */
+async function prepare(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("button", { name: "Prepare" }));
+  await user.click(screen.getByRole("button", { name: "Start preparing" }));
+}
 
 describe("PrepareBanner", () => {
   it("no banner when nothing is pending", async () => {
@@ -72,7 +72,7 @@ describe("PrepareBanner", () => {
     expect(screen.getByRole("button", { name: "Prepare" })).toBeTruthy();
   });
 
-  it("asks for the admin key once and reuses it", async () => {
+  it("asks to confirm the cost before calling Claude; Cancel sends nothing", async () => {
     const api = server({
       "GET /comparison/status": json(PENDING),
       "POST /comparison/prepare": json({ job_id: "job-1" }, 202),
@@ -81,16 +81,17 @@ describe("PrepareBanner", () => {
     const user = userEvent.setup();
     render(<PrepareBanner active pollIntervalMs={10} />);
     await user.click(await screen.findByRole("button", { name: "Prepare" }));
-    await user.type(screen.getByLabelText("Admin key"), "secret");
-    await user.click(screen.getByRole("button", { name: "Prepare" }));
+    const confirm = screen.getByRole("group", { name: "Confirm preparing" });
+    expect(confirm.textContent).toContain("Prepare 2 release notes (25.4, 26.2) with Claude? This costs about $0.55");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.count("POST /comparison/prepare")).toBe(0);
+    expect(screen.queryByRole("group", { name: "Confirm preparing" })).toBeNull();
+
+    await prepare(user);
     await screen.findByText(/Nothing needed preparing/);
-    expect(api.calls.find((c) => c.key === "POST /comparison/prepare")?.init?.headers).toMatchObject({
-      "X-Admin-Key": "secret",
-    });
-    // A second run: no key form, the stored key is sent straight away.
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
-    await waitFor(() => expect(api.count("POST /comparison/prepare")).toBe(2));
-    expect(screen.queryByLabelText("Admin key")).toBeNull();
+    expect(api.count("POST /comparison/prepare")).toBe(1);
+    const headers = (api.calls.find((c) => c.key === "POST /comparison/prepare")?.init?.headers ?? {}) as Record<string, string>;
+    expect("X-Admin-Key" in headers).toBe(false); // the session's role decides, no key
   });
 
   it("polls the job and shows results", async () => {
@@ -111,10 +112,9 @@ describe("PrepareBanner", () => {
         })),
       ],
     });
-    sessionStorage.setItem("rag.adminKey", "secret");
     const user = userEvent.setup();
     render(<PrepareBanner active pollIntervalMs={10} />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await prepare(user);
     await screen.findByText(/Preparing 1 of 2/);
     await screen.findByText(/Prepared 1 of 2 release notes: 12 changes found, 3 rows dropped, 1 failed/);
     expect(screen.getByText(/Claude usage: 42,500 input \/ 137,500 output tokens\./)).toBeTruthy();
@@ -126,10 +126,9 @@ describe("PrepareBanner", () => {
       "GET /comparison/status": json(PENDING),
       "POST /comparison/prepare": json({ detail: "A preparation is already running (another process)." }, 409),
     });
-    sessionStorage.setItem("rag.adminKey", "secret");
     const user = userEvent.setup();
     render(<PrepareBanner active />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await prepare(user);
     expect(await screen.findByText(/A preparation is already running \(another process\)\./)).toBeTruthy();
   });
 
@@ -138,25 +137,10 @@ describe("PrepareBanner", () => {
       "GET /comparison/status": json(PENDING),
       "POST /comparison/prepare": json({ detail: "An ingestion job is running; wait for it to finish.", job_id: "x" }, 409),
     });
-    sessionStorage.setItem("rag.adminKey", "secret");
     const user = userEvent.setup();
     render(<PrepareBanner active />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await prepare(user);
     expect(await screen.findByText(/An ingestion job is running; wait for it to finish\./)).toBeTruthy();
-  });
-
-  it("clears a wrong key and asks again on 401", async () => {
-    server({
-      "GET /comparison/status": json(PENDING),
-      "POST /comparison/prepare": json({ detail: "Invalid admin key." }, 401),
-    });
-    sessionStorage.setItem("rag.adminKey", "bad");
-    const user = userEvent.setup();
-    render(<PrepareBanner active />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
-    expect(await screen.findByText(/Wrong admin key/)).toBeTruthy();
-    expect(screen.getByLabelText("Admin key")).toBeTruthy();
-    expect(sessionStorage.getItem("rag.adminKey")).toBeNull();
   });
 
   it("says so when nothing needed preparing", async () => {
@@ -165,44 +149,21 @@ describe("PrepareBanner", () => {
       "POST /comparison/prepare": json({ job_id: "job-1" }, 202),
       "GET /comparison/prepare/job-1": json(job({ status: "succeeded", results: [] })),
     });
-    sessionStorage.setItem("rag.adminKey", "secret");
     const user = userEvent.setup();
     render(<PrepareBanner active pollIntervalMs={10} />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await prepare(user);
     expect(await screen.findByText("Nothing needed preparing.")).toBeTruthy();
   });
 
   it.each([
-    [403, "Admin is disabled for this deployment."],
+    [403, "Only an administrator can do this."],
     [503, "Claude is not configured."],
   ])("shows the server's detail on %i", async (status, detail) => {
     server({ "GET /comparison/status": json(PENDING), "POST /comparison/prepare": json({ detail }, status) });
-    sessionStorage.setItem("rag.adminKey", "secret");
     const user = userEvent.setup();
     render(<PrepareBanner active />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
+    await prepare(user);
     expect(await screen.findByText(detail)).toBeTruthy();
   });
 
-  it("keeps the key in memory when session storage is blocked", async () => {
-    const api = server({
-      "GET /comparison/status": json(PENDING),
-      "POST /comparison/prepare": json({ detail: "busy" }, 409),
-    });
-    const blocked = () => {
-      throw new Error("blocked");
-    };
-    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
-    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(blocked);
-    const user = userEvent.setup();
-    render(<PrepareBanner active />);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
-    await user.type(screen.getByLabelText("Admin key"), "secret");
-    await user.click(screen.getByRole("button", { name: "Prepare" }));
-    await screen.findByText(/busy/);
-    await user.click(await screen.findByRole("button", { name: "Prepare" }));
-    await waitFor(() => expect(api.count("POST /comparison/prepare")).toBe(2));
-    expect(screen.queryByLabelText("Admin key")).toBeNull();
-  });
 });

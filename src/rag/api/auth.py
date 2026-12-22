@@ -8,6 +8,14 @@ remembering to protect it. Public are only:
 - with FRONTEND_DIST, GET/HEAD of the web app's own files (the page itself holds no data; everything it shows comes
   from the API).
 
+Roles, also deny by default: an administrator may use every route; a user with the role "user" only those in
+USER_ROUTES (asking questions, reading the library and the tag lists, their own password). Any other route answers
+403 to them, including any endpoint added later until it is listed there. Two layers:
+- RequireSignIn refuses an ordinary user's request whose method and path fit none of USER_ROUTES, before anything
+  else happens (an upload, say, is never read);
+- require_role, which runs before every API route, checks the route that actually matched, so an admin route whose
+  path happens to fit a user template (/documents/stats next to /documents/{document_id}) is still refused.
+
 The session token travels in an HttpOnly, SameSite=Strict cookie (Secure unless SESSION_COOKIE_SECURE=false), so
 page scripts can't read it and other sites can't send it. The /docs pages and the OpenAPI schema need a session too.
 """
@@ -21,10 +29,13 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
+from starlette.routing import compile_path
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from rag.api.errors import backend_failure
 from rag.api.schemas import ErrorResponse
+from rag.auth.manage import SamePassword, UserAdmin, UserNotFound, WrongCurrentPassword
+from rag.auth.passwords import WeakPassword
 from rag.auth.sessions import SESSION_COOKIE, Authenticator
 from rag.auth.store import User
 from rag.config import Settings
@@ -34,13 +45,36 @@ logger = logging.getLogger(__name__)
 SIGN_IN_REQUIRED = "Sign in required."
 WRONG_CREDENTIALS = "Wrong username or password."
 SIGN_IN_UNAVAILABLE = "Sign-in is unavailable right now. Try again shortly."
+ADMIN_ONLY = "Only an administrator can do this."
 PUBLIC = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/health"), ("HEAD", "/health")}
+# What a signed-in user with the role "user" may do, as (method, route template). Everything else is for admins.
+USER_ROUTES = {
+    ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("PUT", "/auth/password"),
+    ("GET", "/health"),
+    ("POST", "/chat"),
+    ("GET", "/documents"), ("GET", "/documents/{document_id}"), ("GET", "/documents/{document_id}/file"),
+    ("GET", "/tags"),
+}
+_USER_PATTERNS = [(method, compile_path(template)[0]) for method, template in USER_ROUTES]
+
+
+def fits_user_route(method: str, path: str) -> bool:
+    """Whether a request could be for one of USER_ROUTES (HEAD counts as GET). Only a first, early filter: which
+    route really answers is checked by require_role."""
+    method = "GET" if method == "HEAD" else method
+    return any(m == method and pattern.match(path) for m, pattern in _USER_PATTERNS)
 
 
 class LoginRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: Annotated[str, StringConstraints(min_length=1, max_length=64)]
     password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current_password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+    new_password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 
 
 class CurrentUser(BaseModel):
@@ -57,6 +91,18 @@ def session_token(scope: Scope) -> str | None:
 def current_user(request: Request) -> User | None:
     """The signed-in user RequireSignIn found for this request, or None."""
     return getattr(request.state, "user", None)
+
+
+def require_role(request: Request) -> None:
+    """App-wide dependency (runs before every API route): users with the role "user" get 403 unless the route that
+    matched is in USER_ROUTES. Requests without a user only get this far when they are public."""
+    user = current_user(request)
+    if user is None or user.role == "admin":
+        return
+    route = request.scope.get("route")
+    method = "GET" if request.method == "HEAD" else request.method
+    if (method, getattr(route, "path", None)) not in USER_ROUTES:
+        raise HTTPException(status_code=403, detail=ADMIN_ONLY)
 
 
 class RequireSignIn:
@@ -89,10 +135,14 @@ class RequireSignIn:
         if user is None and not public:
             await JSONResponse({"detail": SIGN_IN_REQUIRED}, status_code=401)(scope, receive, send)
             return
+        if user is not None and user.role != "admin" and not public and not fits_user_route(method, path):
+            await JSONResponse({"detail": ADMIN_ONLY}, status_code=403)(scope, receive, send)
+            return
         await self.app(scope, receive, send)
 
 
-def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator]) -> APIRouter:
+def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
+                get_admin: Callable[[], UserAdmin]) -> APIRouter:
     router = APIRouter(prefix="/auth", tags=["auth"])
     cookie = {"httponly": True, "secure": settings.session_cookie_secure, "samesite": "strict", "path": "/"}
 
@@ -146,5 +196,29 @@ def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator]) -> AP
         if user is None:  # not reachable through RequireSignIn; kept so the endpoint is safe on its own
             raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
         return CurrentUser(username=user.username, display_name=user.display_name, role=user.role)
+
+    @router.put("/password", status_code=204,
+                responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
+    def change_password(body: PasswordChange, request: Request) -> Response:
+        """Change your own password. Your other sessions end; this one stays signed in."""
+        user = current_user(request)
+        if user is None:  # not reachable through RequireSignIn
+            raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
+        try:
+            get_admin().change_own_password(user, body.current_password, body.new_password,
+                                            request.cookies.get(SESSION_COOKIE))
+        except WrongCurrentPassword as error:
+            raise HTTPException(status_code=400, detail=str(error)) from None
+        except (WeakPassword, SamePassword) as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        except UserNotFound:
+            raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED) from None
+        except Exception as error:
+            failure = backend_failure(error)
+            if failure is None:
+                raise
+            raise HTTPException(status_code=failure[0], detail=failure[1]) from None
+        logger.info("User %s changed their password", user.username)
+        return Response(status_code=204)
 
     return router

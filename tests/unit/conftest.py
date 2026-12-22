@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from rag.auth.store import User, UserExists, check_display_name, check_role, check_username
+from rag.auth.store import LastAdmin, User, UserExists, check_display_name, check_role, check_username
 from rag.dms.index import IndexAccess
 from rag.dms.repository import DocumentRecord, DuplicateDocument, NewDocument
 from rag.dms.tags import (
@@ -415,7 +415,7 @@ class FakeUserStore:
         if self.get_user(username):
             raise UserExists(f"A user named '{username}' already exists.")
         user = User(id=len(self.users) + 1, username=username, display_name=display_name, role=role, active=True,
-                    password_hash=password_hash)
+                    password_hash=password_hash, created_at=datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc))
         self.users[user.id] = user
         return user
 
@@ -423,16 +423,48 @@ class FakeUserStore:
         self._maybe_fail("get_user")
         return next((u for u in self.users.values() if u.username == username.strip().lower()), None)
 
-    def set_active(self, user_id, active) -> bool:
+    def get_user_by_id(self, user_id):
+        self._maybe_fail("get_user_by_id")
+        return self.users.get(user_id)
+
+    def list_users(self):
+        self._maybe_fail("list_users")
+        return sorted(self.users.values(), key=lambda u: (not u.active, u.username))
+
+    def update_user(self, user_id, *, display_name=None, role=None, active=None):
+        self._maybe_fail("update_user")
         if user_id not in self.users:
-            return False
-        self.users[user_id] = dataclasses.replace(self.users[user_id], active=active)
-        if not active:
+            return None
+        changes = {}
+        if display_name is not None:
+            changes["display_name"] = check_display_name(display_name)
+        if role is not None:
+            changes["role"] = check_role(role)
+        if active is not None:
+            changes["active"] = active
+        updated = dataclasses.replace(self.users[user_id], **changes)
+        def has_admin(users):
+            return any(u.role == "admin" and u.active for u in users.values())
+        if has_admin(self.users) and not has_admin({**self.users, user_id: updated}):
+            raise LastAdmin()
+        self.users[user_id] = updated
+        if active is False:
             self.sessions = {h: s for h, s in self.sessions.items() if s["user_id"] != user_id}
-        return True
+        return updated
+
+    def set_active(self, user_id, active) -> bool:
+        return self.update_user(user_id, active=active) is not None
 
     def set_password_hash(self, user_id, password_hash):
         self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash)
+
+    def replace_password(self, user_id, password_hash, keep_session=None) -> bool:
+        self._maybe_fail("replace_password")
+        if user_id not in self.users:
+            return False
+        self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash)
+        self.sessions = {h: s for h, s in self.sessions.items() if s["user_id"] != user_id or h == keep_session}
+        return True
 
     def record_login(self, user_id, when):
         self.logins.append((user_id, when))
@@ -465,32 +497,48 @@ class FakeUserStore:
 
 SIGNED_IN_TOKEN = "signed-in-by-the-test-fixture"
 SIGNED_IN = User(id=1, username="tester", display_name="Test User", role="admin", active=True, password_hash="")
+ORDINARY_USER = User(id=2, username="reader", display_name="Ordinary Reader", role="user", active=True,
+                     password_hash="")
 
 
 class AlwaysSignedIn:
     """Stands in for rag.auth.sessions.Authenticator in API tests that aren't about sign-in: every request is made by
-    SIGNED_IN. Sign-in itself is tested with the real Authenticator (test_auth_api.py)."""
+    `user` (the administrator SIGNED_IN unless a test sets another). Sign-in itself is tested with the real
+    Authenticator (test_auth_api.py)."""
+
+    def __init__(self):
+        self.user = SIGNED_IN
 
     def user_for(self, token):
-        return SIGNED_IN
+        return self.user
 
     def sign_in(self, username, password):
-        return SIGNED_IN, "test-token"
+        return self.user, "test-token"
 
     def sign_out(self, token):
         pass
 
 
 @pytest.fixture(autouse=True)
-def signed_in(monkeypatch):
-    """API apps built without an `auth` see every request as made by a signed-in user."""
+def signed_in(monkeypatch) -> AlwaysSignedIn:
+    """API apps built without an `auth` see every request as made by a signed-in administrator. Set
+    `signed_in.user = ORDINARY_USER` (or use the `as_ordinary_user` fixture) to act as a user with the role "user"."""
     from rag.api import app as api_app
     from rag.api import auth as api_auth
 
-    monkeypatch.setattr(api_app, "build_auth", lambda settings: AlwaysSignedIn())
+    auth = AlwaysSignedIn()
+    monkeypatch.setattr(api_app, "build_auth", lambda settings: auth)
     real_token = api_auth.session_token
     # Apps given a real Authenticator (the sign-in tests) keep the real cookie; the rest get a token to look up.
     monkeypatch.setattr(api_auth, "session_token", lambda scope: real_token(scope) or SIGNED_IN_TOKEN)
+    return auth
+
+
+@pytest.fixture
+def as_ordinary_user(signed_in) -> User:
+    """Requests in this test are made by a signed-in user with the role "user"."""
+    signed_in.user = ORDINARY_USER
+    return ORDINARY_USER
 
 
 @pytest.fixture

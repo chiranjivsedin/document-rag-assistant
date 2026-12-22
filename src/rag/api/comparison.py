@@ -1,19 +1,18 @@
-"""The version comparison's "Prepare for comparison" button: what is waiting to be extracted (open to everyone, with
-a cost estimate) and the admin-only job that extracts it with Claude. The job runs in a background thread; clients
+"""The version comparison's "Prepare for comparison" button: what is waiting to be extracted (with a cost estimate) and
+the job that extracts it with Claude. The job runs in a background thread; clients
 poll it by its id. Like ingestion it lives in memory and one runs at a time, and it never starts while an
 ingestion job runs. A PostgreSQL advisory lock, held from the request until the job ends, also keeps it from
 running at the same time as scripts/extract_changes.py (or another server process).
 
-File errors in the results are extract.py's fixed sentences, shown as they are: these endpoints are open, so no
-exception text ever reaches them."""
+All of /comparison is for administrators (not in rag.api.auth.USER_ROUTES). File errors in the results are
+extract.py's fixed sentences, shown as they are: no exception text ever reaches a client."""
 
 import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
 
 from rag.api.errors import backend_failure
@@ -26,7 +25,6 @@ from rag.api.schemas import (
     PrepareJobResponse,
     PrepareStarted,
 )
-from rag.api.tags import require_admin
 from rag.comparison.extract import PREPARATION_RUNNING_ELSEWHERE, estimate_cost, pending_files
 from rag.comparison.model import extraction_fingerprint
 from rag.comparison.store import ChangeStore
@@ -61,9 +59,6 @@ def comparison_routes(settings: Settings, get_store: Callable[[], ChangeStore],
                       prepare_jobs: PrepareJobs) -> APIRouter:
     router = APIRouter(prefix="/comparison", tags=["comparison"])
 
-    def admin(x_admin_key: Annotated[str | None, Header()] = None) -> None:
-        require_admin(settings, x_admin_key)
-
     def guarded(call):
         """Call something that touches the database; a database that is down becomes a 503."""
         try:
@@ -89,8 +84,8 @@ def comparison_routes(settings: Settings, get_store: Callable[[], ChangeStore],
         return ComparisonStatusResponse(pending=pending, total_estimated_cost=sum(p.estimated_cost for p in pending),
                                         last_job=job_body(last) if last else None)
 
-    @router.post("/prepare", status_code=202, response_model=PrepareStarted, dependencies=[Depends(admin)],
-                 responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse},
+    @router.post("/prepare", status_code=202, response_model=PrepareStarted, 
+                 responses={403: {"model": ErrorResponse},
                             409: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
     def prepare():
         """Start extracting the pending release notes with Claude (costs money; admin only)."""

@@ -16,6 +16,8 @@ import type {
   TagValueChange,
   UploadedDocument,
   UploadFields,
+  UserChange,
+  UserRecord,
 } from "./types";
 
 /** The API answered with an error status; `detail` is its message (or a summary of FastAPI's 422 field errors). */
@@ -43,8 +45,8 @@ export const SIGN_IN_REQUIRED = "Sign in required.";
 let sessionEnded: (() => void) | null = null;
 
 /**
- * Call `handler` whenever a request is refused because nobody is signed in (see useAuth). Other 401s, such as the
- * tag lists' wrong admin key or a wrong password at sign-in, are ordinary errors for their own screen.
+ * Call `handler` whenever a request is refused because nobody is signed in (see useAuth). Other refusals, such as a
+ * wrong password at sign-in (401) or an ordinary user's 403, are ordinary errors for their own screen.
  */
 export function onSessionEnded(handler: (() => void) | null) {
   sessionEnded = handler;
@@ -196,7 +198,7 @@ export async function deleteDocument(id: string, signal?: AbortSignal): Promise<
   throw failure(response, await readJson(response));
 }
 
-/** PUT /documents/{id}/tags: replace the document's extra tags. Ordinary work: no admin key. */
+/** PUT /documents/{id}/tags (admin): replace the document's extra tags. */
 export async function setDocumentTags(id: string, valueIds: number[], signal?: AbortSignal): Promise<DocumentRecord> {
   const response = await send(`/documents/${encodeURIComponent(id)}/tags`, {
     method: "PUT",
@@ -209,7 +211,7 @@ export async function setDocumentTags(id: string, valueIds: number[], signal?: A
   throw failure(response, body);
 }
 
-/** GET /tags: every category with all its values (active and retired), built-ins first. Open to everyone. */
+/** GET /tags: every category with all its values (active and retired), built-ins first. Any signed-in user. */
 export async function getTags(signal?: AbortSignal): Promise<TagCategory[]> {
   const response = await send("/tags", { signal });
   const body = await readJson(response);
@@ -220,11 +222,11 @@ export async function getTags(signal?: AbortSignal): Promise<TagCategory[]> {
 }
 
 /**
- * An admin call: JSON body, and the admin key in the X-Admin-Key header (never in the URL, which ends up in logs and
- * the browser history). 401 = missing or wrong key, 403 = admin disabled on the server.
+ * A call that changes something: JSON body (if any), the session cookie as always. Administrator calls answer 403
+ * "Only an administrator can do this." to anyone else.
  */
-async function adminSend(adminKey: string, path: string, method: string, payload?: unknown): Promise<unknown> {
-  const headers: Record<string, string> = { "X-Admin-Key": adminKey };
+async function sendJson(path: string, method: string, payload?: unknown): Promise<unknown> {
+  const headers: Record<string, string> = {};
   if (payload !== undefined) headers["Content-Type"] = "application/json";
   const response = await send(path, {
     method,
@@ -238,27 +240,27 @@ async function adminSend(adminKey: string, path: string, method: string, payload
 }
 
 /** POST /tags/categories (admin): add an extra category. */
-export async function addTagCategory(adminKey: string, category: NewTagCategory): Promise<TagCategory> {
-  return (await adminSend(adminKey, "/tags/categories", "POST", category)) as TagCategory;
+export async function addTagCategory(category: NewTagCategory): Promise<TagCategory> {
+  return (await sendJson("/tags/categories", "POST", category)) as TagCategory;
 }
 
 /** POST /tags/categories/{key}/values (admin): add an active value. */
-export async function addTagValue(adminKey: string, categoryKey: string, value: NewTagValue): Promise<TagValue> {
+export async function addTagValue(categoryKey: string, value: NewTagValue): Promise<TagValue> {
   const path = `/tags/categories/${encodeURIComponent(categoryKey)}/values`;
-  return (await adminSend(adminKey, path, "POST", value)) as TagValue;
+  return (await sendJson(path, "POST", value)) as TagValue;
 }
 
 /** PATCH /tags/values/{id} (admin): rename, retire (active: false) or restore a value. */
-export async function updateTagValue(adminKey: string, id: number, change: TagValueChange): Promise<TagValue> {
-  return (await adminSend(adminKey, `/tags/values/${id}`, "PATCH", change)) as TagValue;
+export async function updateTagValue(id: number, change: TagValueChange): Promise<TagValue> {
+  return (await sendJson(`/tags/values/${id}`, "PATCH", change)) as TagValue;
 }
 
 /** DELETE /tags/values/{id} (admin): delete a value nothing uses (409 if it is in use: retire it instead). */
-export async function deleteTagValue(adminKey: string, id: number): Promise<void> {
-  await adminSend(adminKey, `/tags/values/${id}`, "DELETE");
+export async function deleteTagValue(id: number): Promise<void> {
+  await sendJson(`/tags/values/${id}`, "DELETE");
 }
 
-/** GET /comparison/status: release notes not yet prepared for version comparison, with a cost estimate. */
+/** GET /comparison/status (admin): release notes not yet prepared for version comparison, with a cost estimate. */
 export async function getComparisonStatus(signal?: AbortSignal): Promise<ComparisonStatus> {
   const response = await send("/comparison/status", { signal });
   const body = await readJson(response);
@@ -268,8 +270,43 @@ export async function getComparisonStatus(signal?: AbortSignal): Promise<Compari
 }
 
 /** POST /comparison/prepare (admin): start extracting the pending release notes (costs money). */
-export async function startPrepare(adminKey: string): Promise<{ job_id: string }> {
-  return (await adminSend(adminKey, "/comparison/prepare", "POST")) as { job_id: string };
+export async function startPrepare(): Promise<{ job_id: string }> {
+  return (await sendJson("/comparison/prepare", "POST")) as { job_id: string };
+}
+
+/** GET /users (admin): every user, active ones first. */
+export async function listUsers(signal?: AbortSignal): Promise<UserRecord[]> {
+  const response = await send("/users", { signal });
+  const body = await readJson(response);
+  const users = (body as { users?: unknown } | undefined)?.users;
+  if (response.ok && Array.isArray(users)) return users as UserRecord[];
+  if (response.ok) throw new ApiError(response.status, "The user list came back in an unexpected form.");
+  throw failure(response, body);
+}
+
+/** POST /users (admin): add a user with a first password. 409 = the username is taken, 422 = what to fix. */
+export async function addUser(user: {
+  username: string;
+  display_name: string;
+  role: "user" | "admin";
+  password: string;
+}): Promise<UserRecord> {
+  return (await sendJson("/users", "POST", user)) as UserRecord;
+}
+
+/** PATCH /users/{id} (admin): rename, change the role, disable or enable. 409 = your own account / last admin. */
+export async function changeUser(id: number, change: UserChange): Promise<UserRecord> {
+  return (await sendJson(`/users/${id}`, "PATCH", change)) as UserRecord;
+}
+
+/** PUT /users/{id}/password (admin): set a new password; the user's sessions end. */
+export async function setUserPassword(id: number, password: string): Promise<void> {
+  await sendJson(`/users/${id}/password`, "PUT", { password });
+}
+
+/** PUT /auth/password: change your own password. 400 = the current one is wrong; other sessions end. */
+export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<void> {
+  await sendJson("/auth/password", "PUT", { current_password: currentPassword, new_password: newPassword });
 }
 
 /** GET /comparison/prepare/{job_id}. A 404 means the server no longer knows the job (e.g. it was restarted). */

@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { ApiError, getComparisonStatus, getPrepareJob, startPrepare } from "../../api/client";
 import type { PendingNote, PrepareJob } from "../../api/types";
 import { describeError, ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { AlertIcon, CheckIcon } from "../../components/Icons";
-import { ADMIN_DISABLED, storedKey, storeKey } from "../tags/adminKey";
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "key"; wrong: boolean } // the admin key is needed (none stored, or the stored one was refused)
+  | { kind: "confirm" } // Prepare was pressed: it costs money, so the cost is shown and confirmed first
   | { kind: "starting" }
   | { kind: "running"; jobId: string; job: PrepareJob | null }
   | { kind: "done"; job: PrepareJob }
@@ -22,24 +21,27 @@ function versionsOf(pending: PendingNote[]): string {
   return [...new Set(pending.map((p) => p.version))].join(", "); // in the order the server lists them (master order)
 }
 
-function KeyForm({ wrong, onKey }: { wrong: boolean; onKey: (key: string) => void }) {
-  const [key, setKey] = useState("");
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (key) onKey(key);
-  }
+function ConfirmPrepare({ pending, total, onStart, onCancel }: {
+  pending: PendingNote[];
+  total: number;
+  onStart: () => void;
+  onCancel: () => void;
+}) {
   return (
-    <form className="admin-key" onSubmit={submit}>
-      {wrong && <p className="field-problem">Wrong admin key. Enter the admin key again.</p>}
-      <label className="form-field">
-        <span>Admin key</span>
-        <input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
-      </label>
-      <button type="submit" className="button button-primary button-small" disabled={!key}>
-        Prepare
-      </button>
-      <p className="hint">Preparing uses Claude and costs money, so it needs the admin key (kept in this browser tab only).</p>
-    </form>
+    <div className="confirm-prepare" role="group" aria-label="Confirm preparing">
+      <p>
+        Prepare {plural(pending.length, "release note")} ({versionsOf(pending)}) with Claude? This costs about{" "}
+        {dollars(total)} and takes a few minutes per note.
+      </p>
+      <div className="confirm-buttons">
+        <button type="button" className="button button-primary button-small" onClick={onStart}>
+          Start preparing
+        </button>
+        <button type="button" className="button button-ghost button-small" onClick={onCancel} autoFocus>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -84,8 +86,9 @@ function DoneView({ job }: { job: PrepareJob }) {
 }
 
 /**
- * On the Documents screen: release notes whose changes are not extracted yet, with a "Prepare" button (admin key;
- * runs the extraction job with Claude) that follows the job until it finishes. Shows nothing when all is prepared.
+ * On the Documents screen, for administrators: release notes whose changes are not extracted yet, with a "Prepare"
+ * button (confirmed first, as it costs money: runs the extraction job with Claude) that follows the job until it
+ * finishes. Shows nothing when all is prepared.
  */
 export function PrepareBanner({ active = true, pollIntervalMs = 2000 }: { active?: boolean; pollIntervalMs?: number }) {
   const [pending, setPending] = useState<PendingNote[]>([]);
@@ -147,28 +150,14 @@ export function PrepareBanner({ active = true, pollIntervalMs = 2000 }: { active
     };
   }, [runningId, pollIntervalMs, loadStatus]);
 
-  async function start(key: string) {
+  async function start() {
     setPhase({ kind: "starting" });
     try {
-      const { job_id } = await startPrepare(key);
+      const { job_id } = await startPrepare();
       setPhase({ kind: "running", jobId: job_id, job: null });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        storeKey(null);
-        setPhase({ kind: "key", wrong: true });
-      } else if (error instanceof ApiError && error.status === 403) {
-        const detail = error.detail || "Preparing needs ADMIN_KEY set on the server.";
-        setPhase({ kind: "error", error: { title: ADMIN_DISABLED, detail } });
-      } else {
-        setPhase({ kind: "error", error: describeError(error) });
-      }
+      setPhase({ kind: "error", error: describeError(error) });
     }
-  }
-
-  function prepare() {
-    const key = storedKey();
-    if (key) void start(key);
-    else setPhase({ kind: "key", wrong: false });
   }
 
   const busy = phase.kind === "starting" || phase.kind === "running";
@@ -190,21 +179,20 @@ export function PrepareBanner({ active = true, pollIntervalMs = 2000 }: { active
       )}
       {phase.kind === "done" && <DoneView job={phase.job} />}
       {phase.kind === "error" && <ErrorMessage error={phase.error} />}
-      {phase.kind === "key" && (
-        <KeyForm
-          wrong={phase.wrong}
-          onKey={(key) => {
-            storeKey(key);
-            void start(key);
-          }}
+      {phase.kind === "confirm" && (
+        <ConfirmPrepare
+          pending={pending}
+          total={total}
+          onStart={() => void start()}
+          onCancel={() => setPhase({ kind: "idle" })}
         />
       )}
-      {showPending && phase.kind !== "key" && (
+      {showPending && phase.kind !== "confirm" && (
         <p className="banner banner-warn" role="status">
           <AlertIcon />
           <span className="banner-body">
             {plural(pending.length, "release note")} not prepared for comparison ({versionsOf(pending)}) ·{" "}
-            <button type="button" className="button button-primary button-small" onClick={prepare}>
+            <button type="button" className="button button-primary button-small" onClick={() => setPhase({ kind: "confirm" })}>
               Prepare
             </button>{" "}
             · about {dollars(total)}

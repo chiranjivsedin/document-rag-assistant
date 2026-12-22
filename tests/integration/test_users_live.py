@@ -5,6 +5,7 @@ Run with: pytest -m integration
 """
 
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 
 import psycopg
@@ -12,7 +13,7 @@ import pytest
 
 from rag.auth.passwords import hash_password
 from rag.auth.sessions import Authenticator, token_hash
-from rag.auth.store import InvalidUser, UserExists, UserStore
+from rag.auth.store import InvalidUser, LastAdmin, UserExists, UserStore
 
 pytestmark = pytest.mark.integration
 
@@ -91,3 +92,80 @@ def test_sessions_end_on_expiry_sign_out_disable_and_user_deletion(store):
     with psycopg.connect(store.database_url) as conn:
         conn.execute(f"DELETE FROM {PREFIX}users WHERE id = %s", (user.id,))
         assert conn.execute(f"SELECT count(*) FROM {PREFIX}sessions").fetchone()[0] == 0  # cascade
+
+
+def test_listing_and_changing_users(store):
+    lead = store.add_user("lead", "Team Lead", "admin", hash_password(PASSWORD))
+    asha = store.add_user("asha", "Asha", "user", hash_password(PASSWORD))
+    store.add_user("old", "Old Account", "user", hash_password(PASSWORD))
+    store.update_user(store.get_user("old").id, active=False)
+    assert [u.username for u in store.list_users()] == ["asha", "lead", "old"]  # active first, then by name
+    assert all(u.created_at is not None for u in store.list_users())
+    assert store.get_user_by_id(asha.id) == asha and store.get_user_by_id(999) is None
+
+    changed = store.update_user(asha.id, display_name="  Asha   Rao ", role="admin")
+    assert (changed.display_name, changed.role) == ("Asha Rao", "admin")
+    assert store.update_user(999, role="user") is None
+    with pytest.raises(InvalidUser):
+        store.update_user(asha.id, role="owner")
+    assert store.get_user_by_id(lead.id).role == "admin"
+
+
+def test_the_last_active_administrator_cannot_be_demoted_or_disabled(store):
+    lead = store.add_user("lead", "Team Lead", "admin", hash_password(PASSWORD))
+    asha = store.add_user("asha", "Asha", "user", hash_password(PASSWORD))
+    for change in ({"role": "user"}, {"active": False}):
+        with pytest.raises(LastAdmin):
+            store.update_user(lead.id, **change)
+        after = store.get_user_by_id(lead.id)
+        assert (after.role, after.active) == ("admin", True)  # rolled back
+    assert store.update_user(asha.id, active=False).active is False  # ordinary users are not affected
+    store.update_user(asha.id, role="admin", active=True)
+    assert store.update_user(lead.id, role="user").role == "user"  # fine once another admin exists
+
+
+def test_a_change_with_no_administrator_at_all_is_still_allowed(store):
+    asha = store.add_user("asha", "Asha", "user", hash_password(PASSWORD))
+    assert store.update_user(asha.id, active=False).active is False
+
+
+def test_two_administrators_demoting_each_other_at_once_leave_one(store):
+    a = store.add_user("admin-a", "A", "admin", hash_password(PASSWORD))
+    b = store.add_user("admin-b", "B", "admin", hash_password(PASSWORD))
+    for _ in range(5):  # a race: try it several times
+        store.update_user(a.id, role="admin")
+        store.update_user(b.id, role="admin")
+        barrier = threading.Barrier(2)
+        outcomes = []
+
+        def demote(user_id):
+            barrier.wait()
+            try:
+                store.update_user(user_id, role="user")
+                outcomes.append("ok")
+            except LastAdmin:
+                outcomes.append("refused")
+
+        threads = [threading.Thread(target=demote, args=(user_id,)) for user_id in (a.id, b.id)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        assert sorted(outcomes) == ["ok", "refused"]
+        assert sum(u.role == "admin" and u.active for u in store.list_users()) == 1
+
+
+def test_replacing_a_password_ends_the_sessions_except_the_one_kept(store):
+    user = store.add_user("asha", "Asha", "user", hash_password(PASSWORD))
+    auth = Authenticator(store, session_hours=8, now=lambda: NOW)
+    _, here = auth.sign_in("asha", PASSWORD)
+    _, elsewhere = auth.sign_in("asha", PASSWORD)
+    assert store.replace_password(user.id, hash_password("a new password 1"), keep_session=token_hash(here))
+    assert store.session_user(token_hash(here), NOW) is not None
+    assert store.session_user(token_hash(elsewhere), NOW) is None
+    assert auth.sign_in("asha", PASSWORD) is None and auth.sign_in("asha", "a new password 1") is not None
+
+    assert store.replace_password(user.id, hash_password("a new password 2"))  # an administrator: none kept
+    with psycopg.connect(store.database_url) as conn:
+        assert conn.execute(f"SELECT count(*) FROM {PREFIX}sessions").fetchone()[0] == 0
+    assert store.replace_password(999, hash_password("a new password 3")) is False

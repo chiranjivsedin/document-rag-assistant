@@ -1,12 +1,9 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TagCategory } from "../../api/types";
 import { TagsPage } from "./TagsPage";
-import { storeKey } from "./adminKey";
-
-const KEY = "the-admin-key";
 
 const LISTS: TagCategory[] = [
   { key: "product", label: "Product", builtin: true, multiple: false, values: [
@@ -49,27 +46,17 @@ function headerOf(call: { init?: RequestInit }, name: string): string | null {
   return new Headers(call.init?.headers).get(name);
 }
 
-async function unlock(user: ReturnType<typeof userEvent.setup>, key = KEY) {
-  await user.type(screen.getByLabelText("Admin key"), key);
-  await user.click(screen.getByRole("button", { name: "Unlock editing" }));
-}
-
 function section(label: string) {
   return screen.getByRole("region", { name: label });
 }
 
-beforeEach(() => {
-  storeKey(null); // the key a test typed may be kept in memory too
-  sessionStorage.clear();
-});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  sessionStorage.clear();
 });
 
 describe("TagsPage", () => {
-  it("lists every category and value, retired ones marked, and offers no changes without the key", async () => {
+  it("lists every category and value, retired ones marked, and offers no changes without editing rights", async () => {
     server();
     render(<TagsPage />);
     await screen.findByText("Content Management");
@@ -79,41 +66,26 @@ describe("TagsPage", () => {
     expect(within(section("Module")).getByText("No values yet.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Retire|Restore|Delete|Rename/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add category" })).toBeNull();
-    expect(screen.getByLabelText("Admin key").getAttribute("type")).toBe("password");
+    expect(screen.queryByLabelText("Admin key")).toBeNull(); // no key any more: the role decides
   });
 
-  it("asks for the key once, keeps it in this tab's session storage only, never in the URL", async () => {
+  it("an administrator changes a value straight away, with no key", async () => {
     const api = server({ "PATCH /tags/values/11": json(200, { id: 11, code: "24.4", label: "24.4", active: false }) });
-    const { unmount } = render(<TagsPage />);
+    render(<TagsPage canEdit />);
     await screen.findByText("Content Management");
     const user = userEvent.setup();
-    await unlock(user);
-
-    expect(sessionStorage.getItem("rag.adminKey")).toBe(KEY);
-    expect(localStorage.getItem("rag.adminKey")).toBeNull();
-    expect(screen.queryByLabelText("Admin key")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Retire 24.4" }));
     await screen.findByText('Retired "24.4".');
 
     const [patch] = api.sent("PATCH /tags/values/11");
-    expect(headerOf(patch, "X-Admin-Key")).toBe(KEY);
+    expect(headerOf(patch, "X-Admin-Key")).toBeNull();
     expect(JSON.parse(patch.init!.body as string)).toEqual({ active: false });
-    expect(api.calls.every((call) => !call.url.includes(KEY))).toBe(true);
-    expect(window.location.href).not.toContain(KEY);
-    expect(headerOf(api.sent("GET /tags")[0], "X-Admin-Key")).toBeNull(); // reading needs no key
     await waitFor(() => expect(api.sent("GET /tags")).toHaveLength(2)); // the lists are loaded again
-
-    unmount();
-    render(<TagsPage />); // the same tab later: not asked again
-    await screen.findAllByText("Content Management");
-    expect(screen.queryByLabelText("Admin key")).toBeNull();
-    expect(screen.getByRole("button", { name: "Restore 16.2" })).toBeTruthy();
   });
 
   it("adds a category, checking its key and label in the browser first", async () => {
     const api = server({ "POST /tags/categories": json(201, { key: "audience", label: "Audience", builtin: false, multiple: true, values: [] }) });
-    sessionStorage.setItem("rag.adminKey", KEY);
-    render(<TagsPage />);
+    render(<TagsPage canEdit />);
     await screen.findByText("Content Management");
     const user = userEvent.setup();
     const form = within(section("Add a category"));
@@ -133,7 +105,7 @@ describe("TagsPage", () => {
     await screen.findByText('Added the category "Audience".');
     const [post] = api.sent("POST /tags/categories");
     expect(JSON.parse(post.init!.body as string)).toEqual({ key: "audience", label: "Audience", multiple: true });
-    expect(headerOf(post, "X-Admin-Key")).toBe(KEY);
+    expect(headerOf(post, "X-Admin-Key")).toBeNull();
   });
 
   it("adds a value, renames a label, restores and deletes values", async () => {
@@ -144,8 +116,7 @@ describe("TagsPage", () => {
       "DELETE /tags/values/1": json(409, { detail: "'Content Management' is in use, so it can only be retired." }),
       "DELETE /tags/values/10": noContent,
     });
-    sessionStorage.setItem("rag.adminKey", KEY);
-    render(<TagsPage />);
+    render(<TagsPage canEdit />);
     await screen.findByText("Content Management");
     const user = userEvent.setup();
 
@@ -179,29 +150,11 @@ describe("TagsPage", () => {
     await screen.findByText('Deleted "16.2" from Version.');
   });
 
-  it("forgets a wrong key and asks again", async () => {
-    server({ "PATCH /tags/values/11": json(401, { detail: "Missing or wrong admin key." }) });
-    sessionStorage.setItem("rag.adminKey", "stale key");
-    render(<TagsPage />);
+  it("shows the server's refusal", async () => {
+    server({ "PATCH /tags/values/11": json(403, { detail: "Only an administrator can do this." }) });
+    render(<TagsPage canEdit />);
     await screen.findByText("Content Management");
     await userEvent.click(screen.getByRole("button", { name: "Retire 24.4" }));
-
-    expect((await screen.findByRole("alert")).textContent).toContain("Enter the admin key again.");
-    expect(sessionStorage.getItem("rag.adminKey")).toBeNull();
-    expect(screen.getByLabelText("Admin key")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Retire 24.4" })).toBeNull();
-  });
-
-  it("says when admin is disabled on the server", async () => {
-    server({ "PATCH /tags/values/11": json(403, { detail: "Admin is disabled on this server." }) });
-    render(<TagsPage />);
-    await screen.findByText("Content Management");
-    const user = userEvent.setup();
-    await unlock(user);
-    await user.click(screen.getByRole("button", { name: "Retire 24.4" }));
-
-    expect((await screen.findByText(/Admin is disabled on this server/)).textContent).toContain("ADMIN_KEY");
-    expect(screen.queryByRole("button", { name: "Retire 24.4" })).toBeNull();
-    expect(screen.queryByLabelText("Admin key")).toBeNull();
+    expect((await screen.findByRole("alert")).textContent).toContain("Only an administrator can do this.");
   });
 });

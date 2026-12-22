@@ -1,43 +1,17 @@
 import { useState, type FormEvent } from "react";
 
-import { addTagCategory, addTagValue, ApiError, deleteTagValue, updateTagValue } from "../../api/client";
+import { addTagCategory, addTagValue, deleteTagValue, updateTagValue } from "../../api/client";
 import type { TagCategory, TagValue } from "../../api/types";
 import { describeError, ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { AlertIcon, CheckIcon, PlusIcon, RetryIcon } from "../../components/Icons";
 import { categoryKeyProblem, cleanLabel, folderNameProblem, labelProblem, pyStrip } from "../library/validation";
-import { ADMIN_DISABLED, storedKey, storeKey } from "./adminKey";
 import { useTags } from "./useTags";
 
-export { ADMIN_DISABLED };
 
 type Notice = { kind: "ok"; text: string } | { kind: "error"; error: ErrorText } | null;
 
-/** Runs an admin call with the key; returns whether it succeeded. */
-type Run = (action: (adminKey: string) => Promise<unknown>, done: string) => Promise<boolean>;
-
-function KeyForm({ onKey }: { onKey: (key: string) => void }) {
-  const [key, setKey] = useState("");
-  return (
-    <form
-      className="admin-key"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (key) onKey(key);
-      }}
-    >
-      <label className="form-field">
-        <span>Admin key</span>
-        <input type="password" autoComplete="off" value={key} onChange={(event) => setKey(event.target.value)} />
-      </label>
-      <button type="submit" className="button button-primary" disabled={!key}>
-        Unlock editing
-      </button>
-      <p className="hint">
-        Needed to change the lists (kept in this browser tab only). Reading the lists and tagging documents need no key.
-      </p>
-    </form>
-  );
-}
+/** Runs a change to the lists (administrators only); returns whether it succeeded. */
+type Run = (action: () => Promise<unknown>, done: string) => Promise<boolean>;
 
 function ValueRow({ category, value, run }: { category: TagCategory; value: TagValue; run: Run | null }) {
   const [renaming, setRenaming] = useState(false);
@@ -49,7 +23,7 @@ function ValueRow({ category, value, run }: { category: TagCategory; value: TagV
     const issue = labelProblem(label);
     setProblem(issue);
     if (issue || !run) return;
-    if (await run((key) => updateTagValue(key, value.id, { label: cleanLabel(label) }), `Renamed to "${cleanLabel(label)}".`)) {
+    if (await run(() => updateTagValue(value.id, { label: cleanLabel(label) }), `Renamed to "${cleanLabel(label)}".`)) {
       setRenaming(false);
     }
   }
@@ -103,7 +77,7 @@ function ValueRow({ category, value, run }: { category: TagCategory; value: TagV
               aria-label={`${value.active ? "Retire" : "Restore"} ${value.label}`}
               onClick={() =>
                 run(
-                  (key) => updateTagValue(key, value.id, { active: !value.active }),
+                  () => updateTagValue(value.id, { active: !value.active }),
                   value.active ? `Retired "${value.label}".` : `Restored "${value.label}".`,
                 )
               }
@@ -114,7 +88,7 @@ function ValueRow({ category, value, run }: { category: TagCategory; value: TagV
               type="button"
               className="button button-ghost button-small button-danger-text"
               aria-label={`Delete ${value.label}`}
-              onClick={() => run((key) => deleteTagValue(key, value.id), `Deleted "${value.label}" from ${category.label}.`)}
+              onClick={() => run(() => deleteTagValue(value.id), `Deleted "${value.label}" from ${category.label}.`)}
             >
               Delete
             </button>
@@ -139,7 +113,7 @@ function AddValueForm({ category, run }: { category: TagCategory; run: Run }) {
     setProblems(found);
     if (found.code || found.label) return;
     const value = { code: pyStrip(code), label: cleanLabel(label) };
-    if (await run((key) => addTagValue(key, category.key, value), `Added "${value.label}" to ${category.label}.`)) {
+    if (await run(() => addTagValue(category.key, value), `Added "${value.label}" to ${category.label}.`)) {
       setCode("");
       setLabel("");
     }
@@ -189,7 +163,7 @@ function AddCategoryForm({ run }: { run: Run }) {
     setProblems(found);
     if (found.key || found.label) return;
     const category = { key: pyStrip(key), label: cleanLabel(label), multiple };
-    if (await run((adminKey) => addTagCategory(adminKey, category), `Added the category "${category.label}".`)) {
+    if (await run(() => addTagCategory(category), `Added the category "${category.label}".`)) {
       setKey("");
       setLabel("");
       setMultiple(false);
@@ -240,42 +214,26 @@ function AddCategoryForm({ run }: { run: Run }) {
 
 /**
  * The master lists behind every tag: Product, Version and Document type (the documents' folders) and the extra
- * categories. Anyone can read them; changing them needs the admin key (the ADMIN_KEY setting on the server).
+ * categories. Shown to administrators, who can also change them (the server refuses changes from anyone else).
  */
-export function TagsPage() {
+export function TagsPage({ canEdit = false }: { canEdit?: boolean }) {
   const tags = useTags();
-  const [adminKey, setAdminKey] = useState<string | null>(storedKey);
-  const [disabled, setDisabled] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
 
-  function rememberKey(key: string | null) {
-    storeKey(key);
-    setAdminKey(key);
-  }
-
-  const run: Run | null =
-    adminKey && !disabled
-      ? async (action, done) => {
-          setNotice(null);
-          try {
-            await action(adminKey);
-            setNotice({ kind: "ok", text: done });
-            tags.refresh();
-            return true;
-          } catch (error) {
-            if (error instanceof ApiError && error.status === 401) {
-              rememberKey(null);
-              setNotice({ kind: "error", error: { title: "Wrong admin key", detail: "Enter the admin key again." } });
-            } else if (error instanceof ApiError && error.status === 403) {
-              setDisabled(true);
-              setNotice(null);
-            } else {
-              setNotice({ kind: "error", error: describeError(error) });
-            }
-            return false;
-          }
+  const run: Run | null = canEdit
+    ? async (action, done) => {
+        setNotice(null);
+        try {
+          await action();
+          setNotice({ kind: "ok", text: done });
+          tags.refresh();
+          return true;
+        } catch (error) {
+          setNotice({ kind: "error", error: describeError(error) });
+          return false;
         }
-      : null;
+      }
+    : null;
 
   return (
     <div className="page tags-page">
@@ -287,22 +245,7 @@ export function TagsPage() {
             Retire a value to stop its new use (documents keep it); only a value nothing uses can be deleted.
           </p>
         </div>
-        {adminKey && !disabled && (
-          <button type="button" className="button button-ghost button-small" onClick={() => rememberKey(null)}>
-            Lock editing
-          </button>
-        )}
       </section>
-
-      {disabled && (
-        <p className="banner banner-warn" role="status">
-          <AlertIcon />
-          <span className="banner-body">
-            {ADMIN_DISABLED}: the lists can be read here, but changing them needs ADMIN_KEY set on the server.
-          </span>
-        </p>
-      )}
-      {!adminKey && !disabled && <KeyForm onKey={(key) => rememberKey(key)} />}
 
       <div aria-live="polite">
         {notice?.kind === "ok" && (

@@ -118,36 +118,53 @@ Then:
 
 The API does the same as steps 6 and 7, but over HTTP, so other programs (such as the web app in step 9) can use it. It also runs the document library: uploading, listing, opening and deleting documents. Docker and Ollama must be running as in step 5.
 
+Once, before the first start, add yourself as the first administrator (it asks for the password twice; at least 12 characters):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\create_user.py yourname --name "Your Name" --role admin
+```
+
+Everyone else is added later by an administrator on the web app's **Users** screen. Then start the server:
+
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn rag.api.app:app --host 127.0.0.1 --port 8000
 ```
 
 - `uvicorn` is the web server; `rag.api.app:app` points it at the FastAPI app in `src\rag\api\app.py`.
-- `--host 127.0.0.1` accepts connections only from your own machine. The API has no login, so keep it that way.
+- `--host 127.0.0.1` accepts connections only from your own machine. Every request except sign-in and `/health` needs a signed-in user, but the session cookie is only safe over HTTPS on a network: keep `127.0.0.1` until the server has HTTPS.
 - `--port 8000` is the port: the API is at `http://127.0.0.1:8000`.
 - Start it from the project folder: `DOCUMENTS_DIR` (default `documents`) is looked up from where you start it.
 - The window stays busy while the server runs and shows one line per request. Press **Ctrl+C** to stop it.
 - Run **one** server only: don't add `--workers`, and don't start a second copy while one is running. Indexing jobs and the document library's statuses live in this one process; a second one would index at the same time and reset the first one's work.
 
-Open **http://127.0.0.1:8000/docs** in a browser to see every endpoint and try it ("Try it out", then "Execute"). From a second PowerShell window you can also call it directly:
+Signed in as an administrator (through the web app in step 9, in the same browser), open **http://127.0.0.1:8000/docs** to see every endpoint and try it ("Try it out", then "Execute"). From a second PowerShell window you can also call it directly, after signing in once (`$s` keeps the session cookie; pass `-WebSession $s` to every call). Windows PowerShell won't send the session cookie over plain `http` while it is marked Secure (browsers make an exception for `127.0.0.1`, PowerShell doesn't), so for these calls put `SESSION_COOKIE_SECURE=false` in your `.env` and restart the server. Only on your own machine: never on a server.
 
 ```powershell
+# Sign in (asks for your password without showing it)
+$cred = Get-Credential -UserName yourname -Message "Docs Assistant"
+$login = @{ username = $cred.UserName; password = $cred.GetNetworkCredential().Password } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/login -ContentType "application/json" -Body $login -SessionVariable s
+
 # Are Ollama and the database reachable? (status "ok", or an error listing the problems)
 Invoke-RestMethod http://127.0.0.1:8000/health
 
 # Ask a question (same filters as ask.py)
 $body = @{ question = "Which features are deprecated?"; version = "1.0" } | ConvertTo-Json
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat -ContentType "application/json" -Body $body
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat -ContentType "application/json" -Body $body -WebSession $s
 
 # Index documents\ in the background, then check on the job until its status is no longer "running"
-$job = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/documents/ingest
-Invoke-RestMethod "http://127.0.0.1:8000/documents/ingest/$($job.job_id)"
+$job = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/documents/ingest -WebSession $s
+Invoke-RestMethod "http://127.0.0.1:8000/documents/ingest/$($job.job_id)" -WebSession $s
 
-# The document library: list it, upload a file (curl.exe, which comes with Windows, sends the form), then delete it
-(Invoke-RestMethod http://127.0.0.1:8000/documents).documents | Format-Table filename, status, product, version
-curl.exe -F "file=@C:\path\to\notes.pdf" -F product=content-management -F version=24.4 -F doc_type=release-notes http://127.0.0.1:8000/documents
-Invoke-RestMethod http://127.0.0.1:8000/tags   # the tag lists the values must come from
-Invoke-RestMethod -Method Delete "http://127.0.0.1:8000/documents/<id from the list>"
+# The document library: list it, upload a file, then delete it (uploading and deleting: administrators)
+(Invoke-RestMethod http://127.0.0.1:8000/documents -WebSession $s).documents | Format-Table filename, status, product, version
+$form = @{ file = Get-Item C:\path\to\notes.pdf; product = "content-management"; version = "24.4"; doc_type = "release-notes" }
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/documents -Form $form -WebSession $s   # needs PowerShell 7
+Invoke-RestMethod http://127.0.0.1:8000/tags -WebSession $s   # the tag lists the values must come from
+Invoke-RestMethod -Method Delete "http://127.0.0.1:8000/documents/<id from the list>" -WebSession $s
+
+# Sign out
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/auth/logout -WebSession $s
 ```
 
 - **`/health`** returns `status`, the two model names and a list of `problems` (empty when all is well).
@@ -155,7 +172,7 @@ Invoke-RestMethod -Method Delete "http://127.0.0.1:8000/documents/<id from the l
 - **`/documents/ingest`** always indexes `DOCUMENTS_DIR`; it doesn't take a folder from the request. It answers straight away with a `job_id`. Checking that job shows `running`, then `succeeded` with the same counts `ingest.py` prints, or `failed` with a reason. Only one job runs at a time: starting a second one returns an error naming the running job.
 - **Job history is kept in memory only.** After you stop or restart the server, old job ids are unknown (404), and a job that was running when you stopped it never finishes. Files it had already indexed stay indexed; run ingestion again to finish the rest. (Documents that job was indexing show as *pending* again once the server is back.)
 - **`/documents`** is the document library. An upload takes a `.pdf`, `.md` or `.txt` file of up to 50 MB (`MAX_UPLOAD_MB` in `.env`) with a product, version and document type from the tag lists (`/tags`), stores it at `documents\<product>\<version>\<doc_type>\` and starts indexing it when it can. `GET /documents/{id}/file` returns the original (`?download=true` to save it). Deleting removes the file, its passages and its record, and is refused while indexing runs. The full list of rules and errors is in the [architecture guide](langchain-ollama-rag-architecture.md#76-document-library).
-- **Errors** come back as `{"detail": "..."}` and PowerShell shows them in red: 422 for a bad request (for example `k` above 20), 503 when Ollama or the database is down (same messages as step 11 below), 502 when the model itself fails (for example not enough memory), 500 for anything unexpected.
+- **Errors** come back as `{"detail": "..."}` and PowerShell shows them in red: 401 when you aren't signed in (or the session ended after 8 hours), 403 when an ordinary user calls an administrator's endpoint, 422 for a bad request (for example `k` above 20), 503 when Ollama or the database is down (same messages as step 11 below), 502 when the model itself fails (for example not enough memory), 500 for anything unexpected.
 
 ## 9. Run the web app (optional)
 
@@ -168,7 +185,7 @@ npm run dev
 ```
 
 - `npm install` downloads the web app's libraries into `frontend\node_modules`. It is needed once, and again after the app's dependencies change.
-- `npm run dev` starts the development server. Open **http://localhost:5173** in a browser. It forwards the app's requests to the API at `127.0.0.1:8000`, so no extra setup is needed.
+- `npm run dev` starts the development server. Open **http://localhost:5173** in a browser and sign in with the account from step 8. It forwards the app's requests to the API at `127.0.0.1:8000`, so no extra setup is needed.
 - **Chat:** type a question, optionally choose a product, version and number of passages (and, under **Tags**, a document type and extra tags), and press Enter. Click a `[n]` citation or a source card to read the full passage it came from.
 - **Sidebar:** New chat, this session's questions (click one to jump back to it), a service-status card with a re-check button, and a System / Light / Dark theme switch. When a service is down, Chat also shows a notice saying which one and why.
 - **Documents:** the document library.
@@ -178,7 +195,8 @@ npm run dev
   - **Open** shows the original in a new tab; **Download** saves it.
   - **Delete** asks for confirmation, then removes the file, its passages and its record.
   - **Index pending documents** starts indexing by hand, for example after Ollama was down.
-- **Tags:** the tag lists. Anyone can read them; to add categories and values, rename, retire or delete them, enter the admin key (`ADMIN_KEY` in `.env`; empty by default, which turns this off). The key is kept only while the browser tab is open.
+- **Tags** (administrators): the tag lists. Add categories and values, rename, retire or delete them. Ordinary users only see the values in the filters.
+- **Users** (administrators): add users, change a role, disable or enable someone (which signs them out at once), set a new password. Everyone can change their own password with **Change password** under their name.
 - **Ingestion:** the same indexing as step 6, with progress and results. **Release notes:** pick a version and a topic to place a version-scoped question in Chat.
 - Press **Ctrl+C** in this window to stop the web app.
 
@@ -205,9 +223,9 @@ Chat can answer "What changed between 16.2 and 24.4?" from a change list that Cl
 
 - `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY=<your key>` are needed to prepare. Install the Claude library once: `.\.venv\Scripts\python.exe -m pip install -e ".[ollama,pgvector,dev,api,anthropic]"`. With this setting, ordinary Chat answers come from Claude too.
 - `EXTRACTION_MODEL` (default `claude-opus-5-5`) is the model that reads the notes; `claude-sonnet-5-5` costs about half.
-- `ADMIN_KEY` must be set for the web app's **Prepare** button.
+- The web app's **Prepare** button is shown to administrators only.
 
-**Content Server release notes** have their own document type, `cs-release-notes`. A new database gets it automatically. An existing database was seeded before it existed (seeding only fills empty tables), so add it once on the **Tags** screen: Document type → add value, code `cs-release-notes`, label `Content Server release notes` (admin key needed). Upload Content Server notes with that type to the versions `16.0`, `16.2`, `20.2`, `21.1` and `21.2`; ordinary release notes keep `release-notes`.
+**Content Server release notes** have their own document type, `cs-release-notes`. A new database gets it automatically. An existing database was seeded before it existed (seeding only fills empty tables), so add it once on the **Tags** screen: Document type → add value, code `cs-release-notes`, label `Content Server release notes` (signed in as an administrator). Upload Content Server notes with that type to the versions `16.0`, `16.2`, `20.2`, `21.1` and `21.2`; ordinary release notes keep `release-notes`.
 
 **Preview, then extract** (Docker must be running; Ollama isn't needed):
 
@@ -224,7 +242,7 @@ Chat can answer "What changed between 16.2 and 24.4?" from a change list that Cl
 - Only one preparation runs at a time. If the Prepare button (or another window) is already running one, the script stops with `A preparation is already running (another process).`
 - Run it again any time: unchanged notes are skipped and changed ones are extracted again (until then their old rows still answer).
 
-**Or in the web app:** when notes are waiting, the Documents screen shows a **Prepare for comparison** banner with the estimated cost. **Prepare** asks for the admin key, then shows progress and the result: changes found, rows dropped, failures and the Claude tokens used.
+**Or in the web app:** when notes are waiting, the Documents screen shows a **Prepare for comparison** banner with the estimated cost. **Prepare** asks you to confirm the cost, then shows progress and the result: changes found, rows dropped, failures and the Claude tokens used.
 
 **Ask in Chat**, for example "What changed between 16.2 and 24.4?" or "What was removed since 23.4?". The answer says which releases it compared ("Compared 16.2 → 24.4 (22 releases), 2 not covered") and cites the release notes. A comparison ignores the Version and Document type filters and uses the Product filter (default `content-management`).
 

@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { App, TABS } from "./App";
+import { App, TABS, tabsFor } from "./App";
 
 const OK = { status: "ok", llm_model: "gemma3:4b", embedding_model: "nomic-embed-text", problems: [] };
 const ANSWER = { answer: "Kept answer [1].", no_answer: false, sources: [], model: "gemma3:4b", elapsed_ms: 1000 };
@@ -12,11 +12,13 @@ const TAGS = { categories: [
   ] },
 ] };
 
-const ME = { username: "asha", display_name: "Asha Rao", role: "user" };
+// The shell tests sign in as an administrator, who sees every tab; "App: roles" covers an ordinary user.
+const ME = { username: "lead", display_name: "Team Lead", role: "admin" };
+const READER = { username: "asha", display_name: "Asha Rao", role: "user" };
 
-/** fetch for a signed-in user: /auth/me answers with ME, everything else with `handler`. */
-function signedIn(handler: (url: string) => Promise<Response>) {
-  return vi.fn(async (url: string) => (url === "/auth/me" ? Response.json(ME) : handler(url)));
+/** fetch for a signed-in user (ME unless `who` says otherwise): /auth/me answers with them, the rest with `handler`. */
+function signedIn(handler: (url: string) => Promise<Response>, who: typeof ME = ME) {
+  return vi.fn(async (url: string) => (url === "/auth/me" ? Response.json(who) : handler(url)));
 }
 
 /** Render the app and wait until it has confirmed the session and shows the shell. */
@@ -200,5 +202,52 @@ describe("App: theme and menu", () => {
     expect(open.getAttribute("aria-expanded")).toBe("true");
     await user.keyboard("{Escape}");
     expect(open.getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("App: roles", () => {
+  const answer = async (url: string) =>
+    Response.json(url === "/health" ? OK : url === "/tags" ? TAGS : url === "/users" ? { users: [] } : { documents: [] });
+
+  it("an ordinary user sees only Chat, Release notes and Documents", async () => {
+    vi.stubGlobal("fetch", signedIn(answer, READER));
+    await renderApp();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat", "Release notes", "Documents"]);
+    expect(tabsFor("user").map((tab) => tab.id)).toEqual(["chat", "versions", "documents"]);
+  });
+
+  it("an administrator also sees Tags, Ingestion and Users", async () => {
+    await renderApp();
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
+      ["Chat", "Release notes", "Documents", "Tags", "Ingestion", "Users"]);
+    expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(["tags", "ingestion", "users"]);
+  });
+
+  it("an ordinary user who opens an administrator tab by its address gets Chat", async () => {
+    vi.stubGlobal("fetch", signedIn(answer, READER));
+    window.location.hash = "#users";
+    await renderApp();
+    expect(selectedTab()?.textContent).toBe("Chat");
+    expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => url === "/users")).toBe(false);
+  });
+
+  it("Change password in the sidebar opens the dialog, for every role", async () => {
+    vi.stubGlobal("fetch", signedIn(answer, READER));
+    await renderApp();
+    await userEvent.click(screen.getByRole("button", { name: "Change password" }));
+    expect(screen.getByRole("dialog", { name: "Change your password" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("the Users tab lists users for an administrator", async () => {
+    const lead = { id: 1, username: "lead", display_name: "Team Lead", role: "admin", active: true,
+                   created_at: null, last_login_at: null };
+    vi.stubGlobal("fetch", signedIn(async (url) =>
+      url === "/users" ? Response.json({ users: [lead] }) : answer(url)));
+    window.location.hash = "#users";
+    await renderApp();
+    expect(await screen.findByText("(you)", { exact: false })).toBeTruthy();
   });
 });

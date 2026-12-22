@@ -28,7 +28,15 @@ function hasTag(document: DocumentRecord, category: TagCategory, code: string): 
  * it. `active` is true while this tab is shown: the list loads (again) when the tab is opened, and keeps checking
  * only while it is shown and a document is still waiting to be indexed.
  */
-export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boolean; pollIntervalMs?: number }) {
+export function DocumentsPage({
+  active,
+  canManage = false,
+  pollIntervalMs = 3000,
+}: {
+  active: boolean;
+  canManage?: boolean; // administrators: upload, delete, edit tags, run indexing, prepare release notes
+  pollIntervalMs?: number;
+}) {
   const { state, reload, add, remove, replace } = useDocuments(active, pollIntervalMs);
   const tags = useTags();
   const [tagFilter, setTagFilter] = useState<FilterSelection>({}); // category key -> chosen codes (none = all)
@@ -59,7 +67,7 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
     waiting: documents.filter(isWaiting).length,
     failed: documents.filter((d) => d.status === "failed").length,
   };
-  const canIndex = documents.some((d) => d.status === "pending" || d.status === "failed");
+  const canIndex = canManage && documents.some((d) => d.status === "pending" || d.status === "failed");
 
   function deleted({ document, error }: DeleteOutcome) {
     if (error) {
@@ -94,8 +102,10 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
         <div>
           <h2>Document library</h2>
           <p>
-            The documents the assistant answers from. Upload a file to add it, or put files in the server's documents
-            folder: they appear here after the next indexing run.
+            {canManage
+              ? "The documents the assistant answers from. Upload a file to add it, or put files in the server's " +
+                "documents folder: they appear here after the next indexing run."
+              : "The documents the assistant answers from. Open one to read the passage an answer cites."}
           </p>
         </div>
         {state.kind === "loaded" && (
@@ -120,16 +130,18 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
         )}
       </section>
 
-      <PrepareBanner active={active} />
+      {canManage && <PrepareBanner active={active} />}
 
-      <UploadCard
-        tags={tags}
-        onUploaded={(document) => {
-          setNotice(null);
-          add(document);
-          reload();
-        }}
-      />
+      {canManage && (
+        <UploadCard
+          tags={tags}
+          onUploaded={(document) => {
+            setNotice(null);
+            add(document);
+            reload();
+          }}
+        />
+      )}
 
       <section className="panel-card library-card" aria-labelledby="library-heading">
         <div className="library-toolbar">
@@ -217,7 +229,9 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
         {state.kind === "error" && <ErrorMessage error={state.error} />}
         {state.kind === "loaded" && documents.length === 0 && (
           <p className="empty-note">
-            No documents yet. Upload one above, or put files in the server's documents folder and run indexing.
+            {canManage
+              ? "No documents yet. Upload one above, or put files in the server's documents folder and run indexing."
+              : "No documents yet. An administrator adds them."}
           </p>
         )}
         {state.kind === "loaded" && documents.length > 0 && shown.length === 0 && (
@@ -235,6 +249,7 @@ export function DocumentsPage({ active, pollIntervalMs = 3000 }: { active: boole
             <DocumentTable
               documents={current.items}
               categories={tags.categories}
+              canManage={canManage}
               onDeleted={deleted}
               onTagsSaved={(document) => {
                 replace(document);

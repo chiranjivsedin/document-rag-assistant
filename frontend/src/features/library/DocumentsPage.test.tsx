@@ -112,7 +112,7 @@ afterEach(() => {
 describe("listing", () => {
   it("shows each document with its metadata, status and links", async () => {
     server({ "GET /documents": list(INDEXED, PENDING, FAILED, FOLDER) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
 
     await screen.findByText("Release Notes.pdf");
     expect(rows()).toHaveLength(4);
@@ -143,25 +143,25 @@ describe("listing", () => {
 
   it("doesn't load until the tab is opened, then loads each time it is opened", async () => {
     const api = server({ "GET /documents": list(INDEXED) });
-    const { rerender } = render(<DocumentsPage active={false} />);
+    const { rerender } = render(<DocumentsPage canManage active={false} />);
     expect(api.count("GET /documents")).toBe(0);
 
-    rerender(<DocumentsPage active />);
+    rerender(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
-    rerender(<DocumentsPage active={false} />);
-    rerender(<DocumentsPage active />);
+    rerender(<DocumentsPage canManage active={false} />);
+    rerender(<DocumentsPage canManage active />);
     await waitFor(() => expect(api.count("GET /documents")).toBe(2));
   });
 
   it("explains how to add documents when there are none", async () => {
     server({ "GET /documents": list() });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     expect(await screen.findByText(/No documents yet/)).toBeTruthy();
   });
 
   it("reports a list that can't load, and Refresh tries again", async () => {
     server({ "GET /documents": [status(503, { detail: "Ollama or the database stopped responding. Check GET /health." }), list(INDEXED)] });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
 
     expect((await screen.findByRole("alert")).textContent).toContain("A required service is unavailable");
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -170,7 +170,7 @@ describe("listing", () => {
 
   it("keeps the last list when a refresh fails", async () => {
     server({ "GET /documents": [list(INDEXED), () => Promise.reject(new TypeError("Failed to fetch"))] });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
 
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
@@ -182,7 +182,7 @@ describe("listing", () => {
 describe("search and filter", () => {
   it("filters by text and by status, and says when nothing matches", async () => {
     server({ "GET /documents": list(INDEXED, PENDING, FAILED, FOLDER) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
 
     const search = screen.getByRole("searchbox", { name: "Search documents" });
@@ -216,7 +216,7 @@ describe("upload", () => {
 
   it("offers only the master lists' active values, as dropdowns: nothing is typed", async () => {
     server({ "GET /documents": list() });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findAllByRole("option", { name: "Content Management" });
 
     expect(optionsOf("Product")).toEqual(["Choose…", "Content Management", "Documentum", "Acme"]);
@@ -237,7 +237,7 @@ describe("upload", () => {
       "GET /documents": list(),
       "POST /documents": () => Response.json(uploaded, { status: 201 }),
     });
-    render(<DocumentsPage active pollIntervalMs={60_000} />);
+    render(<DocumentsPage canManage active pollIntervalMs={60_000} />);
     await screen.findByText(/No documents yet/);
     const u = user();
     await u.upload(screen.getByLabelText("File"), new File(["x"], "notes.md"));
@@ -260,7 +260,7 @@ describe("upload", () => {
       "GET /documents": list(),
       "GET /tags": [status(503, { detail: "Ollama or the database stopped responding. Check GET /health." }), tagLists],
     });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     expect(await screen.findByText(/Couldn't load the master lists/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findAllByRole("option", { name: "Content Management" })).toBeTruthy();
@@ -269,7 +269,7 @@ describe("upload", () => {
 
   it("checks the form in the browser with the server's rules, without sending anything", async () => {
     const api = server({ "GET /documents": list() });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText(/No documents yet/);
     const u = user();
 
@@ -298,7 +298,7 @@ describe("upload", () => {
       "GET /documents": [list(INDEXED), list({ ...uploaded, status: "processing" }, INDEXED)],
       "POST /documents": () => Response.json(uploaded, { status: 201 }),
     });
-    render(<DocumentsPage active pollIntervalMs={60_000} />);
+    render(<DocumentsPage canManage active pollIntervalMs={60_000} />);
     await screen.findByText("Release Notes.pdf");
     const u = user();
 
@@ -321,7 +321,7 @@ describe("upload", () => {
       "GET /documents": list(),
       "POST /documents": () => Response.json({ ...PENDING, ingest_job_id: null }, { status: 201 }),
     });
-    render(<DocumentsPage active pollIntervalMs={60_000} />);
+    render(<DocumentsPage canManage active pollIntervalMs={60_000} />);
     await screen.findByText(/No documents yet/);
     const u = user();
     await u.upload(screen.getByLabelText("File"), new File(["x"], "waiting.md"));
@@ -336,7 +336,7 @@ describe("upload", () => {
     [422, "This PDF can't be read; it may be damaged or password-protected.", "Please check the request."],
   ])("shows the server's reason for a %i", async (code, detail, title) => {
     server({ "GET /documents": list(), "POST /documents": status(code, { detail }) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText(/No documents yet/);
     const u = user();
     await u.upload(screen.getByLabelText("File"), new File(["x"], "waiting.md"));
@@ -354,7 +354,7 @@ describe("indexing status", () => {
     const api = server({
       "GET /documents": [list(PENDING), list({ ...PENDING, status: "processing" }), list({ ...PENDING, status: "indexed", chunk_count: 7 })],
     });
-    render(<DocumentsPage active pollIntervalMs={20} />);
+    render(<DocumentsPage canManage active pollIntervalMs={20} />);
 
     await waitFor(() => expect(within(rowFor("waiting.md")).getByText("Indexed").textContent).toBe("Indexed · 7 passages"));
     const settled = api.count("GET /documents");
@@ -365,9 +365,9 @@ describe("indexing status", () => {
 
   it("doesn't keep checking while the tab is hidden", async () => {
     const api = server({ "GET /documents": list(PENDING) });
-    const { rerender } = render(<DocumentsPage active pollIntervalMs={20} />);
+    const { rerender } = render(<DocumentsPage canManage active pollIntervalMs={20} />);
     await screen.findByText("waiting.md");
-    rerender(<DocumentsPage active={false} pollIntervalMs={20} />);
+    rerender(<DocumentsPage canManage active={false} pollIntervalMs={20} />);
     const before = api.count("GET /documents");
     await new Promise((resolve) => setTimeout(resolve, 120));
     expect(api.count("GET /documents")).toBe(before);
@@ -382,7 +382,7 @@ describe("indexing status", () => {
         status(409, { detail: "An ingestion job is already running.", job_id: "job-1" }),
       ],
     });
-    render(<DocumentsPage active pollIntervalMs={60_000} />);
+    render(<DocumentsPage canManage active pollIntervalMs={60_000} />);
     await screen.findByText("waiting.md");
 
     await userEvent.click(screen.getByRole("button", { name: "Index pending documents" }));
@@ -394,7 +394,7 @@ describe("indexing status", () => {
 
   it("offers no indexing button when nothing is waiting", async () => {
     server({ "GET /documents": list(INDEXED) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
     expect(screen.queryByRole("button", { name: "Index pending documents" })).toBeNull();
   });
@@ -403,7 +403,7 @@ describe("indexing status", () => {
 describe("delete", () => {
   it("asks first; Cancel keeps the document", async () => {
     const api = server({ "GET /documents": list(INDEXED) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Release Notes.pdf" }));
@@ -418,7 +418,7 @@ describe("delete", () => {
 
   it("deletes after confirming", async () => {
     const api = server({ "GET /documents": list(INDEXED, FOLDER), "DELETE /documents/id-indexed": status(204) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Release Notes.pdf" }));
@@ -436,7 +436,7 @@ describe("delete", () => {
       file_deleted: true, chunks_deleted: false, record_deleted: false }, "A required service is unavailable"],
   ])("explains a refused or unfinished delete (%i) and keeps the document listed", async (code, body, title) => {
     const api = server({ "GET /documents": list(INDEXED), "DELETE /documents/id-indexed": status(code, body) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
 
     await userEvent.click(screen.getByRole("button", { name: "Delete Release Notes.pdf" }));
@@ -473,7 +473,7 @@ describe("tags", () => {
 
   it("shows each document's tags by label, marking retired values and values not in the master list", async () => {
     server({ "GET /documents": list(TAGGED, RETIRED_VERSION, UNLISTED) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("tagged.md");
     await screen.findAllByRole("option", { name: "Content Management" });
 
@@ -487,7 +487,7 @@ describe("tags", () => {
 
   it("filters the list by any category, built-in or extra", async () => {
     server({ "GET /documents": list(TAGGED, RETIRED_VERSION, UNLISTED, INDEXED) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("tagged.md");
     await screen.findAllByRole("option", { name: "Content Management" });
     const names = () => rows().map((r) => within(r).getByRole("strong").textContent);
@@ -521,7 +521,7 @@ describe("tags", () => {
     expect(names()).toEqual(["tagged.md"]);
   });
 
-  it("edits a document's extra tags; retired ones it has may stay, and none needs the admin key", async () => {
+  it("an administrator edits a document's extra tags; retired ones it has may stay", async () => {
     const saved: DocumentRecord = { ...TAGGED, tags: [
       { id: 31, category: "module", code: "search", label: "Search", active: true },
       { id: 41, category: "audience", code: "developers", label: "Developers", active: true },
@@ -531,7 +531,7 @@ describe("tags", () => {
       "GET /documents": list(TAGGED),
       "PUT /documents/id-tagged/tags": () => Response.json(saved),
     });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("tagged.md");
     await screen.findAllByRole("option", { name: "Content Management" });
     const u = userEvent.setup();
@@ -559,7 +559,7 @@ describe("tags", () => {
       "GET /documents": list(TAGGED),
       "PUT /documents/id-tagged/tags": status(422, { detail: "Module takes one value only." }),
     });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("tagged.md");
     await screen.findAllByRole("option", { name: "Content Management" });
     await userEvent.click(screen.getByRole("button", { name: "Edit tags of tagged.md" }));
@@ -577,7 +577,7 @@ describe("pages", () => {
 
   it("shows 25 documents a page, moves between pages and can show more a page", async () => {
     server({ "GET /documents": list(...MANY) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("file-00.md");
     const pages = screen.getByRole("navigation", { name: "Document pages" });
 
@@ -599,7 +599,7 @@ describe("pages", () => {
 
   it("goes back to the first page when the search changes, and counts only matching documents", async () => {
     server({ "GET /documents": list(...MANY, INDEXED) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("file-00.md");
     await userEvent.click(screen.getByRole("button", { name: "Next ›" }));
     expect(names()[0]).toBe("file-25.md");
@@ -612,9 +612,33 @@ describe("pages", () => {
 
   it("has no page controls when everything fits on one page", async () => {
     server({ "GET /documents": list(INDEXED, PENDING) });
-    render(<DocumentsPage active />);
+    render(<DocumentsPage canManage active />);
     await screen.findByText("Release Notes.pdf");
     expect(screen.queryByRole("navigation", { name: "Document pages" })).toBeNull();
     expect(screen.getByText(/Showing 2 of 2 documents/)).toBeTruthy();
+  });
+});
+
+describe("an ordinary user (not an administrator)", () => {
+  it("reads, opens and downloads documents, with nothing that changes the library", async () => {
+    const api = server({ "GET /documents": list(INDEXED, PENDING, FAILED) });
+    render(<DocumentsPage active />);
+    await screen.findByText(INDEXED.filename);
+    const row = rowFor(INDEXED.filename);
+    expect(within(row).getByRole("link", { name: `Open ${INDEXED.filename}` })).toBeTruthy();
+    expect(within(row).getByRole("link", { name: `Download ${INDEXED.filename}` })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Delete / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit tags of / })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Upload/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Index pending documents/ })).toBeNull(); // pending ones exist
+    expect(screen.queryByText(/Upload a file/)).toBeNull();
+    // The Prepare banner is not there, so the administrator-only status is never asked for.
+    expect(api.count("GET /comparison/status")).toBe(0);
+  });
+
+  it("an empty library says an administrator adds documents", async () => {
+    server({ "GET /documents": list() });
+    render(<DocumentsPage active />);
+    expect(await screen.findByText("No documents yet. An administrator adds them.")).toBeTruthy();
   });
 });

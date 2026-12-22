@@ -28,6 +28,13 @@ class InvalidUser(ValueError):
     """A username, display name or role that can't be used; the message says why."""
 
 
+class LastAdmin(Exception):
+    """The change would leave no active administrator, and then nobody could manage users from the app."""
+
+    def __init__(self):
+        super().__init__("At least one active administrator must remain.")
+
+
 @dataclass(frozen=True)
 class User:
     id: int
@@ -36,6 +43,9 @@ class User:
     role: str
     active: bool
     password_hash: str = field(repr=False, compare=False)
+    # Bookkeeping, not part of who the user is: two copies of a user taken before and after a sign-in are equal.
+    created_at: datetime | None = field(default=None, compare=False)
+    last_login_at: datetime | None = field(default=None, compare=False)
 
 
 def check_username(username: str) -> str:
@@ -118,19 +128,70 @@ class UserStore:
             row = cur.execute(query, (username.strip().lower(),)).fetchone()
         return _user(row) if row else None
 
+    def get_user_by_id(self, user_id: int) -> User | None:
+        query = sql.SQL("SELECT * FROM {} WHERE id = %s").format(self.users)
+        with self._connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+            row = cur.execute(query, (user_id,)).fetchone()
+        return _user(row) if row else None
+
+    def list_users(self) -> list[User]:
+        """Every user, active ones first, then by username."""
+        query = sql.SQL("SELECT * FROM {} ORDER BY active DESC, username").format(self.users)
+        with self._connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+            return [_user(row) for row in cur.execute(query).fetchall()]
+
+    def update_user(self, user_id: int, *, display_name: str | None = None, role: str | None = None,
+                    active: bool | None = None) -> User | None:
+        """Change what is given; None if there is no such user. Disabling ends all the user's sessions. LastAdmin if
+        the change would take away the last active administrator: the active admins' rows are locked first, so two
+        admins demoting each other at the same moment can't both succeed."""
+        changes: dict[str, object] = {}
+        if display_name is not None:
+            changes["display_name"] = check_display_name(display_name)
+        if role is not None:
+            changes["role"] = check_role(role)
+        if active is not None:
+            changes["active"] = active
+        with self._connect() as conn, conn.cursor(row_factory=dict_row) as cur:
+            admins_before = len(cur.execute(sql.SQL("SELECT id FROM {} WHERE role = 'admin' AND active FOR UPDATE")
+                                            .format(self.users)).fetchall())
+            if changes:
+                assignments = sql.SQL(", ").join(
+                    sql.SQL("{} = %s").format(sql.Identifier(name)) for name in changes)
+                row = cur.execute(sql.SQL("UPDATE {} SET {} WHERE id = %s RETURNING *").format(self.users, assignments),
+                                  (*changes.values(), user_id)).fetchone()
+            else:
+                row = cur.execute(sql.SQL("SELECT * FROM {} WHERE id = %s").format(self.users), (user_id,)).fetchone()
+            if row is None:
+                return None
+            admins = cur.execute(sql.SQL("SELECT count(*) AS n FROM {} WHERE role = 'admin' AND active")
+                                 .format(self.users)).fetchone()["n"]
+            if admins_before and not admins:  # only a change that removes the last one (none at all is not new)
+                raise LastAdmin()  # leaving the with-block on an exception rolls the change back
+            if active is False:
+                cur.execute(sql.SQL("DELETE FROM {} WHERE user_id = %s").format(self.sessions), (user_id,))
+        return _user(row)
+
     def set_active(self, user_id: int, active: bool) -> bool:
-        """Enable or disable a user; disabling also ends all their sessions. False if there is no such user."""
-        with self._connect() as conn:
-            changed = conn.execute(sql.SQL("UPDATE {} SET active = %s WHERE id = %s").format(self.users),
-                                   (active, user_id)).rowcount
-            if changed and not active:
-                conn.execute(sql.SQL("DELETE FROM {} WHERE user_id = %s").format(self.sessions), (user_id,))
-        return bool(changed)
+        """Enable or disable a user (see update_user). False if there is no such user."""
+        return self.update_user(user_id, active=active) is not None
 
     def set_password_hash(self, user_id: int, password_hash: str) -> None:
+        """Store a new hash of the same password (a rehash at sign-in): sessions are kept."""
         with self._connect() as conn:
             conn.execute(sql.SQL("UPDATE {} SET password_hash = %s WHERE id = %s").format(self.users),
                          (password_hash, user_id))
+
+    def replace_password(self, user_id: int, password_hash: str, keep_session: str | None = None) -> bool:
+        """Set a new password and end the user's sessions, except `keep_session` (a token hash: the browser that made
+        the change). False if there is no such user."""
+        with self._connect() as conn:
+            changed = conn.execute(sql.SQL("UPDATE {} SET password_hash = %s WHERE id = %s").format(self.users),
+                                   (password_hash, user_id)).rowcount
+            if changed:
+                conn.execute(sql.SQL("DELETE FROM {} WHERE user_id = %s AND token_hash IS DISTINCT FROM %s")
+                             .format(self.sessions), (user_id, keep_session))
+        return bool(changed)
 
     def record_login(self, user_id: int, when: datetime) -> None:
         with self._connect() as conn:
@@ -166,4 +227,5 @@ class UserStore:
 
 def _user(row: dict) -> User:
     return User(id=row["id"], username=row["username"], display_name=row["display_name"], role=row["role"],
-                active=row["active"], password_hash=row["password_hash"])
+                active=row["active"], password_hash=row["password_hash"], created_at=row.get("created_at"),
+                last_login_at=row.get("last_login_at"))

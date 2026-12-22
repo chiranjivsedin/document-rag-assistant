@@ -2247,16 +2247,11 @@ textarea {
   display: grid;
   gap: 12px;
 }
-.admin-key,
 .inline-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 10px 12px;
-}
-.admin-key .hint {
-  flex-basis: 100%;
-  margin: 0;
 }
 .inline-form input {
   height: 34px;
@@ -2863,5 +2858,126 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11.5px;
+  color: var(--text-3);
+}
+
+/* Users screen (administrators): the add-user form, the password row, and the list. */
+.user-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.user-form .select-field {
+  width: 100%;
+}
+.user-form .hint {
+  font-weight: 400;
+  margin: 0;
+}
+.user-form-actions,
+.password-field {
+  grid-column: 1 / -1; /* their own row: the password and its two buttons need the width */
+}
+.password-field .password-row {
+  max-width: 520px;
+}
+.password-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.password-row input {
+  flex: 1;
+  min-width: 0;
+}
+.set-password {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  max-width: 320px;
+  margin-left: auto;
+}
+.set-password input {
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+}
+.set-password .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.users-table .select-field {
+  height: 32px;
+}
+.user-disabled td {
+  color: var(--text-3);
+}
+.you-badge {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* Prepare banner: the cost is confirmed before Claude is called. */
+.confirm-prepare {
+  display: grid;
+  gap: 10px;
+}
+.confirm-prepare p {
+  margin: 0;
+}
+
+/* The sidebar's "Change password" link and the dialog it opens. */
+.link-button {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  justify-self: start;
+}
+.link-button:hover {
+  text-decoration: underline;
+}
+.account-password {
+  margin: -4px 0 0 8px;
+}
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.35);
+}
+.dialog {
+  width: min(400px, 100%);
+  display: grid;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px rgb(0 0 0 / 0.2);
+}
+.dialog h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text);
+}
+.dialog form {
+  display: grid;
+  gap: 12px;
+}
+.dialog .hint {
+  margin: 0;
+  font-size: 12.5px;
   color: var(--text-3);
 }

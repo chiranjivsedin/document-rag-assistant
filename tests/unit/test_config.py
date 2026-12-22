@@ -31,13 +31,9 @@ def test_question_log_is_off_unless_named(raw, expected):
 
 
 
-@pytest.mark.parametrize(("raw", "expected"), [(None, None), ("", None), ("   ", None),
-                                               (" long-random-key ", "long-random-key")])
-def test_admin_key_setting(raw, expected):
-    settings = get_settings({} if raw is None else {"ADMIN_KEY": raw})
-    assert settings.admin_key == expected
-    if expected:
-        assert expected not in repr(settings)  # never in a log line that prints the settings
+def test_the_old_admin_key_setting_is_ignored():
+    # Replaced by user roles: a .env that still has ADMIN_KEY gives it no meaning and no field.
+    assert not hasattr(get_settings({"ADMIN_KEY": "old-key"}), "admin_key")
 
 def test_cors_origins_are_a_comma_separated_list():
     s = get_settings({"API_CORS_ORIGINS": " http://localhost:5173, https://dms.example.com ,"})

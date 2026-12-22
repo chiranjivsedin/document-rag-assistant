@@ -199,10 +199,14 @@ describe("Signing out and sessions ending", () => {
     expect(screen.queryByText(/session has ended/)).toBeNull();
   });
 
-  it("a wrong admin key is not mistaken for the session ending", async () => {
+  it("an administrator demoted while the app is open stays signed in; refusals are not a session ending", async () => {
     server({
       signedIn: true,
-      routes: { "/comparison/status": () => Response.json({ detail: "Missing or wrong admin key." }, { status: 401 }) },
+      user: ADMIN,
+      routes: {
+        "/comparison/status": () => Response.json({ detail: "Only an administrator can do this." }, { status: 403 }),
+        "/documents": () => Response.json({ documents: [] }),
+      },
     });
     const user = userEvent.setup();
     render(<App />);

@@ -85,7 +85,7 @@ def flat_routes(routes, prefix=""):
 def every_route(app):
     """(method, path) of every route the app has, path parameters filled in."""
     for route, path in flat_routes(app.routes):
-        for name in ("document_id", "job_id", "key", "value_id"):
+        for name in ("document_id", "job_id", "key", "value_id", "user_id"):
             path = path.replace("{" + name + "}", SAMPLE_ID)
         assert "{" not in path, f"fill in the parameter of {path}"
         methods = route.methods if isinstance(route, APIRoute) else getattr(route, "methods", None) or {"GET"}
@@ -177,7 +177,17 @@ def test_sign_in_sets_a_protected_session_cookie(client, users):
 def test_signed_in_requests_reach_the_endpoints(client):
     sign_in(client)
     assert client.get("/auth/me").json() == {"username": "asha", "display_name": "Asha Rao", "role": "user"}
+    # The interactive API docs are for administrators: an ordinary user gets 403.
+    assert client.get("/openapi.json").status_code == 403
+    assert client.get("/docs").status_code == 403
+
+
+def test_an_administrator_reaches_the_api_docs(users, clock):
+    users.add_user("lead", "Team Lead", "admin", hash_password(PASSWORD))
+    client = make_client(users, clock)
+    sign_in(client, "lead")
     assert client.get("/openapi.json").status_code == 200
+    assert client.get("/docs").status_code == 200
 
 
 @pytest.mark.parametrize("username, password", [("asha", "wrong password!"), ("nobody", PASSWORD),

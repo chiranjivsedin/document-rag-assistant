@@ -716,7 +716,7 @@ def test_put_tags_replaces_extra_tags(tagged, fake_tags):
     assert response.status_code == 200 and response.json()["tags"] == []
 
 
-def test_put_tags_needs_no_admin_key(tagged, fake_tags):
+def test_an_administrator_tags_a_document(tagged, fake_tags):
     document = post_tagged(tagged).json()
     response = tagged.put(f"/documents/{document['id']}/tags",
                           json={"value_ids": [fake_tags.value("module", "search").id]})

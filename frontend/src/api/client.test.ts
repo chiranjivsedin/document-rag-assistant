@@ -12,8 +12,14 @@ import {
   updateTagValue,
   documentFileUrl,
   errorDetail,
+  addUser,
+  changeOwnPassword,
+  changeUser,
   getCurrentUser,
   getHealth,
+  listUsers,
+  setUserPassword,
+  startPrepare,
   getIngestJob,
   onSessionEnded,
   signIn,
@@ -254,7 +260,7 @@ describe("tags", () => {
     expect(init.headers).toBeUndefined();
   });
 
-  it("setDocumentTags PUTs the value ids as JSON, without an admin key", async () => {
+  it("setDocumentTags PUTs the value ids as JSON", async () => {
     const fetch = respond(200, { id: "id 1", tags: [] });
     expect(await setDocumentTags("id 1", [3, 5])).toEqual({ id: "id 1", tags: [] });
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
@@ -262,30 +268,26 @@ describe("tags", () => {
     expect(headersOf(fetch).has("X-Admin-Key")).toBe(false);
   });
 
-  it("admin calls send the key in the X-Admin-Key header, never in the URL", async () => {
+  it("tag list changes send JSON and no admin key (the session's role decides)", async () => {
     const fetch = respond(201, { key: "module" });
-    await addTagCategory("the key", { key: "module", label: "Module", multiple: true });
-    await addTagValue("the key", "module", { code: "workflow", label: "Workflow" });
-    await updateTagValue("the key", 7, { active: false });
+    await addTagCategory({ key: "module", label: "Module", multiple: true });
+    await addTagValue("module", { code: "workflow", label: "Workflow" });
+    await updateTagValue(7, { active: false });
     const calls = fetch.mock.calls as unknown as Array<[string, RequestInit]>;
     expect(calls.map(([url, init]) => [url, init.method, init.body])).toEqual([
       ["/tags/categories", "POST", JSON.stringify({ key: "module", label: "Module", multiple: true })],
       ["/tags/categories/module/values", "POST", JSON.stringify({ code: "workflow", label: "Workflow" })],
       ["/tags/values/7", "PATCH", JSON.stringify({ active: false })],
     ]);
-    for (let call = 0; call < 3; call++) {
-      expect(headersOf(fetch, call).get("X-Admin-Key")).toBe("the key");
-      expect(calls[call][0]).not.toContain("key=");
-    }
+    for (let call = 0; call < 3; call++) expect(headersOf(fetch, call).has("X-Admin-Key")).toBe(false);
   });
 
   it("deleteTagValue succeeds on 204 and reports a value in use", async () => {
     const fetch = respond(204);
-    await deleteTagValue("k", 7);
+    await deleteTagValue(7);
     expect(fetch).toHaveBeenCalledWith("/tags/values/7", expect.objectContaining({ method: "DELETE" }));
-    expect(headersOf(fetch).get("X-Admin-Key")).toBe("k");
     respond(409, { detail: "'24.4' is in use, so it can only be retired." });
-    await expect(deleteTagValue("k", 7)).rejects.toMatchObject({ status: 409 });
+    await expect(deleteTagValue(7)).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -350,5 +352,59 @@ describe("signing in", () => {
     } finally {
       onSessionEnded(null);
     }
+  });
+});
+
+describe("users", () => {
+  const USER = { id: 2, username: "asha", display_name: "Asha Rao", role: "user", active: true,
+                 created_at: null, last_login_at: null };
+
+  function sent(fetch: ReturnType<typeof respond>, call = 0) {
+    const [url, init] = fetch.mock.calls[call] as unknown as [string, RequestInit];
+    return [url, init.method, init.body === undefined ? undefined : JSON.parse(String(init.body))];
+  }
+
+  it("listUsers reads the list and refuses an unexpected answer", async () => {
+    respond(200, { users: [USER] });
+    expect(await listUsers()).toEqual([USER]);
+    respond(200, { something: "else" });
+    await expect(listUsers()).rejects.toBeInstanceOf(ApiError);
+    respond(403, { detail: "Only an administrator can do this." });
+    await expect(listUsers()).rejects.toMatchObject({ status: 403, detail: "Only an administrator can do this." });
+  });
+
+  it("sends each change to its endpoint as JSON", async () => {
+    let fetch = respond(201, USER);
+    await addUser({ username: "asha", display_name: "Asha Rao", role: "user", password: "first password!" });
+    expect(sent(fetch)).toEqual(["/users", "POST",
+      { username: "asha", display_name: "Asha Rao", role: "user", password: "first password!" }]);
+    fetch = respond(200, USER);
+    await changeUser(2, { active: false });
+    expect(sent(fetch)).toEqual(["/users/2", "PATCH", { active: false }]);
+    fetch = respond(204);
+    await setUserPassword(2, "new password here");
+    expect(sent(fetch)).toEqual(["/users/2/password", "PUT", { password: "new password here" }]);
+    fetch = respond(204);
+    await changeOwnPassword("old password", "new password here");
+    expect(sent(fetch)).toEqual(["/auth/password", "PUT",
+      { current_password: "old password", new_password: "new password here" }]);
+    fetch = respond(202, { job_id: "j1" });
+    expect(await startPrepare()).toEqual({ job_id: "j1" });
+    expect(sent(fetch)).toEqual(["/comparison/prepare", "POST", undefined]);
+  });
+
+  it("passwords never go in the URL", async () => {
+    const fetch = respond(204);
+    await setUserPassword(2, "secret password 1");
+    await changeOwnPassword("secret password 0", "secret password 1");
+    for (const [url] of fetch.mock.calls as unknown as Array<[string]>) expect(url).not.toContain("secret");
+  });
+
+  it("reports the server's reason for a refused change", async () => {
+    respond(409, { detail: "You can't remove your own administrator role or disable your own account." });
+    await expect(changeUser(1, { role: "user" })).rejects.toMatchObject({ status: 409 });
+    respond(400, { detail: "Your current password is wrong." });
+    await expect(changeOwnPassword("x", "new password here")).rejects.toMatchObject({
+      status: 400, detail: "Your current password is wrong." });
   });
 });

@@ -46,8 +46,6 @@ class Settings:
     api_cors_origins: tuple[str, ...]  # browser origins allowed to call the HTTP API
     frontend_dist: str | None  # built web app (frontend/dist) the API serves at /; None = API only
     question_log: str | None  # file the API appends one JSON line per /chat question to (rag.question_log); None = off
-    # The key the tags admin endpoints require in the X-Admin-Key header; None = admin disabled. Kept out of repr().
-    admin_key: str | None = field(default=None, repr=False)
     # With LLM_PROVIDER=anthropic: how much Claude thinks before answering (CLAUDE_EFFORTS), and the API key.
     claude_effort: str = "medium"
     anthropic_api_key: str | None = field(default=None, repr=False)
@@ -99,7 +97,6 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         api_cors_origins=_list(env.get("API_CORS_ORIGINS") or "http://localhost:5173"),
         frontend_dist=(env.get("FRONTEND_DIST") or "").strip() or None,
         question_log=(env.get("QUESTION_LOG") or "").strip() or None,
-        admin_key=(env.get("ADMIN_KEY") or "").strip() or None,
         claude_effort=(env.get("CLAUDE_EFFORT") or "medium").strip().lower(),
         anthropic_api_key=(env.get("ANTHROPIC_API_KEY") or "").strip() or None,
         extraction_model=(env.get("EXTRACTION_MODEL") or "").strip() or "claude-opus-5-5",

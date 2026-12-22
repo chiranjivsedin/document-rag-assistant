@@ -1,16 +1,14 @@
-"""The master lists for tags: read by everyone (the app's dropdowns), changed only with the admin key.
+"""The master lists for tags: read by every signed-in user (the app's dropdowns), changed only by administrators.
 
-The admin endpoints need the X-Admin-Key header to equal the ADMIN_KEY setting (compared in constant time). Without
-ADMIN_KEY they answer 403; with a missing or wrong key, 401. The key is never taken from the URL, and never echoed
-or logged. Tagging a single document is not admin work: see PUT /documents/{id}/tags.
+Only GET /tags is in rag.api.auth.USER_ROUTES; the endpoints that change the lists answer 403 to anyone but an
+administrator (rag.api.auth.require_role, which runs before every route).
 """
 
-import hmac
 import logging
 from collections.abc import Callable
-from typing import Annotated, TypeVar
+from typing import TypeVar
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Response
 
 from rag.api.errors import backend_failure
 from rag.api.schemas import (
@@ -28,54 +26,38 @@ from rag.dms.tags import InvalidTag, TagCategory, TagConflict, TagInUse, TagNotF
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
-ADMIN_DISABLED = "Admin is disabled on this server."
-WRONG_KEY = "Missing or wrong admin key."
-
-
-def require_admin(settings: Settings, x_admin_key: str | None) -> None:
-    """Raise 403 when admin is disabled (no ADMIN_KEY), 401 when the key is missing or wrong. The header is
-    compared exactly as received (no trimming), in constant time."""
-    if not settings.admin_key:
-        raise HTTPException(status_code=403, detail=ADMIN_DISABLED)
-    given = (x_admin_key or "").encode("utf-8")
-    if not given or not hmac.compare_digest(given, settings.admin_key.encode("utf-8")):
-        raise HTTPException(status_code=401, detail=WRONG_KEY)
 
 
 def tag_routes(settings: Settings, get_tags: Callable[[], TagRepository]) -> APIRouter:
     router = APIRouter(prefix="/tags", tags=["tags"])
 
-    def admin(x_admin_key: Annotated[str | None, Header(include_in_schema=True)] = None) -> None:
-        require_admin(settings, x_admin_key)
-
-    admin_errors = {401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 503: {"model": ErrorResponse}}
+    admin_errors = {403: {"model": ErrorResponse}, 503: {"model": ErrorResponse}}
 
     @router.get("", response_model=TagListResponse, responses={503: {"model": ErrorResponse}})
     def list_tags() -> TagListResponse:
         """Every category with all its values (active and retired), built-ins first, in sort order."""
         return TagListResponse(categories=[category_body(c) for c in run(lambda: get_tags().categories())])
 
-    @router.post("/categories", status_code=201, response_model=TagCategoryBody, dependencies=[Depends(admin)],
+    @router.post("/categories", status_code=201, response_model=TagCategoryBody,
                  responses={**admin_errors, 409: {"model": ErrorResponse}})
     def add_category(body: NewTagCategory) -> TagCategoryBody:
         """Add an extra category (e.g. Module); its values are added next."""
         return category_body(run(lambda: get_tags().add_category(body.key, body.label, body.multiple)))
 
     @router.post("/categories/{key}/values", status_code=201, response_model=TagValueBody,
-                 dependencies=[Depends(admin)],
                  responses={**admin_errors, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}})
     def add_value(key: str, body: NewTagValue) -> TagValueBody:
         """Add an active value to a category. Codes are folder-name safe and never change."""
         return value_body(run(lambda: get_tags().add_value(key, body.code, body.label)))
 
-    @router.patch("/values/{value_id}", response_model=TagValueBody, dependencies=[Depends(admin)],
+    @router.patch("/values/{value_id}", response_model=TagValueBody,
                   responses={**admin_errors, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}})
     def change_value(value_id: int, body: TagValueChange) -> TagValueBody:
         """Rename a value's label, retire it (active=false) or restore it, or move it (sort_order)."""
         return value_body(run(lambda: get_tags().update_value(value_id, label=body.label, active=body.active,
                                                               sort_order=body.sort_order)))
 
-    @router.delete("/values/{value_id}", status_code=204, dependencies=[Depends(admin)],
+    @router.delete("/values/{value_id}", status_code=204,
                    responses={**admin_errors, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}})
     def delete_value(value_id: int) -> Response:
         """Delete a value nothing uses; one in use (by a document or the index) can only be retired (409)."""

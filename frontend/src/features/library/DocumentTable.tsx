@@ -149,11 +149,13 @@ function Actions({
   document,
   onDeleted,
   canTag,
+  canDelete,
   onEditTags,
 }: {
   document: DocumentRecord;
   onDeleted: (outcome: DeleteOutcome) => void;
   canTag: boolean;
+  canDelete: boolean;
   onEditTags: () => void;
 }) {
   const [step, setStep] = useState<"idle" | "confirm" | "deleting">("idle");
@@ -220,32 +222,39 @@ function Actions({
           Edit tags
         </button>
       )}
-      <button
-        type="button"
-        className="button button-ghost button-small button-danger-text"
-        onClick={() => setStep("confirm")}
-        aria-label={`Delete ${document.filename}`}
-      >
-        Delete
-      </button>
+      {canDelete && (
+        <button
+          type="button"
+          className="button button-ghost button-small button-danger-text"
+          onClick={() => setStep("confirm")}
+          aria-label={`Delete ${document.filename}`}
+        >
+          Delete
+        </button>
+      )}
     </div>
   );
 }
 
-/** The library as a table; on narrow screens each row becomes a card (see .doc-table in styles.css). */
+/**
+ * The library as a table; on narrow screens each row becomes a card (see .doc-table in styles.css). Everyone can open
+ * and download; `canManage` (administrators) adds editing tags and deleting.
+ */
 export function DocumentTable({
   documents,
   categories = [],
+  canManage = false,
   onDeleted,
   onTagsSaved = () => {},
 }: {
   documents: DocumentRecord[];
   categories?: TagCategory[]; // the master lists, for labels and the extra categories
+  canManage?: boolean;
   onDeleted: (outcome: DeleteOutcome) => void;
   onTagsSaved?: (document: DocumentRecord) => void;
 }) {
   const [editing, setEditing] = useState<string | null>(null); // the document whose tags are being edited
-  const canTag = categories.some((category) => !category.builtin);
+  const canTag = canManage && categories.some((category) => !category.builtin);
   return (
     <div className="doc-table-wrap">
     <table className="doc-table">
@@ -299,6 +308,7 @@ export function DocumentTable({
                 document={document}
                 onDeleted={onDeleted}
                 canTag={canTag}
+                canDelete={canManage}
                 onEditTags={() => setEditing(editing === document.id ? null : document.id)}
               />
             </td>

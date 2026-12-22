@@ -14,9 +14,11 @@ import {
   StackIcon,
   SunIcon,
   TagIcon,
+  UsersIcon,
 } from "./components/Icons";
 import { useTheme, type Theme } from "./components/theme";
 import type { CurrentUser } from "./api/types";
+import { ChangePasswordDialog } from "./features/auth/ChangePasswordDialog";
 import { SignInPage } from "./features/auth/SignInPage";
 import { AuthProvider, useAuth } from "./features/auth/useAuth";
 import { ChatPage, type ChatPrefill, type HistoryItem } from "./features/chat/ChatPage";
@@ -26,18 +28,22 @@ import { DocumentsPage } from "./features/library/DocumentsPage";
 import { ReleaseNotesPage } from "./features/releases/ReleaseNotesPage";
 import { TagsPage } from "./features/tags/TagsPage";
 import { TagsProvider } from "./features/tags/useTags";
+import { UsersPage } from "./features/users/UsersPage";
 
 // One tab per area of the app. The current tab lives in the URL hash (#chat, #documents, ...), so it survives a
 // reload and the built app is just index.html: no client-side routes can collide with API paths like /chat.
+// `adminOnly` tabs are shown to administrators only (the server refuses their actions to anyone else anyway).
 export const TABS = [
-  { id: "chat", label: "Chat" },
-  { id: "versions", label: "Release notes" },
-  { id: "documents", label: "Documents" },
-  { id: "tags", label: "Tags" },
-  { id: "ingestion", label: "Ingestion" },
+  { id: "chat", label: "Chat", adminOnly: false },
+  { id: "versions", label: "Release notes", adminOnly: false },
+  { id: "documents", label: "Documents", adminOnly: false },
+  { id: "tags", label: "Tags", adminOnly: true },
+  { id: "ingestion", label: "Ingestion", adminOnly: true },
+  { id: "users", label: "Users", adminOnly: true },
 ] as const;
 
-type TabId = (typeof TABS)[number]["id"];
+type Tab = (typeof TABS)[number];
+type TabId = Tab["id"];
 
 const ICONS: Record<TabId, ComponentType> = {
   chat: ChatIcon,
@@ -45,7 +51,13 @@ const ICONS: Record<TabId, ComponentType> = {
   versions: TagIcon,
   tags: StackIcon,
   ingestion: IndexIcon,
+  users: UsersIcon,
 };
+
+/** The tabs a user with this role sees. */
+export function tabsFor(role: string): Tab[] {
+  return TABS.filter((tab) => !tab.adminOnly || role === "admin");
+}
 
 const THEMES: Array<{ value: Theme; label: string; icon: ComponentType }> = [
   { value: "system", label: "System", icon: MonitorIcon },
@@ -53,9 +65,9 @@ const THEMES: Array<{ value: Theme; label: string; icon: ComponentType }> = [
   { value: "dark", label: "Dark", icon: MoonIcon },
 ];
 
-function tabFromHash(): TabId {
+function tabFromHash(tabs: Tab[]): TabId {
   const id = window.location.hash.slice(1);
-  return TABS.find((tab) => tab.id === id)?.id ?? "chat";
+  return tabs.find((tab) => tab.id === id)?.id ?? "chat";
 }
 
 export function App() {
@@ -101,7 +113,10 @@ function AuthGate() {
 function AppShell({ user }: { user: CurrentUser }) {
   const { signOut } = useAuth();
   const [signOutProblem, setSignOutProblem] = useState<string | null>(null);
-  const [current, setCurrent] = useState<TabId>(tabFromHash);
+  const [changingPassword, setChangingPassword] = useState(false);
+  const isAdmin = user.role === "admin";
+  const tabs = tabsFor(user.role);
+  const [current, setCurrent] = useState<TabId>(() => tabFromHash(tabs));
   const [prefill, setPrefill] = useState<ChatPrefill | null>(null);
   const [chatSession, setChatSession] = useState(0); // a new value starts a fresh conversation
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -111,12 +126,12 @@ function AppShell({ user }: { user: CurrentUser }) {
 
   useEffect(() => {
     const onHashChange = () => {
-      setCurrent(tabFromHash());
+      setCurrent(tabFromHash(tabsFor(user.role)));
       setMenuOpen(false);
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [user.role]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -144,7 +159,7 @@ function AppShell({ user }: { user: CurrentUser }) {
     setTimeout(() => document.getElementById(turnElementId(id))?.scrollIntoView?.({ block: "start", behavior: "smooth" }), 0);
   };
 
-  const tab = TABS.find((t) => t.id === current)!;
+  const tab = tabs.find((t) => t.id === current) ?? tabs[0];
   const model = health.state.kind === "ok" ? (health.state.health.llm_model ?? null) : null;
 
   const leave = () => {
@@ -156,10 +171,11 @@ function AppShell({ user }: { user: CurrentUser }) {
   // and their results survive tab switches.
   const panels: Record<TabId, ReactNode> = {
     chat: <ChatPage key={chatSession} prefill={prefill} onHistoryChange={setHistory} />,
-    documents: <DocumentsPage active={current === "documents"} />,
+    documents: <DocumentsPage active={current === "documents"} canManage={isAdmin} />,
     versions: <ReleaseNotesPage onAsk={askInChat} />,
-    tags: <TagsPage />,
+    tags: <TagsPage canEdit={isAdmin} />,
     ingestion: <IngestPage />,
+    users: <UsersPage active={current === "users"} currentUsername={user.username} />,
   };
 
   return (
@@ -185,7 +201,7 @@ function AppShell({ user }: { user: CurrentUser }) {
         </button>
 
         <nav className="nav" role="tablist" aria-label="Sections" aria-orientation="vertical">
-          {TABS.map((t) => {
+          {tabs.map((t) => {
             const Icon = ICONS[t.id];
             return (
               <a
@@ -238,6 +254,9 @@ function AppShell({ user }: { user: CurrentUser }) {
               Sign out
             </button>
           </div>
+          <button type="button" className="link-button account-password" onClick={() => setChangingPassword(true)}>
+            Change password
+          </button>
           {signOutProblem && (
             <p className="field-problem" role="alert">
               {signOutProblem}
@@ -264,6 +283,9 @@ function AppShell({ user }: { user: CurrentUser }) {
       </aside>
 
       <div className="backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+      {changingPassword && (
+        <ChangePasswordDialog username={user.username} onClose={() => setChangingPassword(false)} />
+      )}
 
       <div className="main">
         <header className="topbar">
@@ -288,7 +310,7 @@ function AppShell({ user }: { user: CurrentUser }) {
 
         <div className="content">
           <HealthAlert state={health.state} onRecheck={health.recheck} />
-          {TABS.map((t) => (
+          {tabs.map((t) => (
             <section
               key={t.id}
               id={`panel-${t.id}`}
