@@ -20,7 +20,7 @@ anthropic = ["anthropic>=2.11,<3"]  # Claude as the answering model (LLM_PROVIDE
 voyage = ["voyageai>=0.5,<1"]  # Voyage AI hosted embeddings (EMBEDDING_PROVIDER=voyage)
 local = ["fastembed>=0.10,<1"]  # open-source embeddings inside the app, no key (EMBEDDING_PROVIDER=fastembed)
 pgvector = ["langchain-postgres>=0.0.19,<0.1", "asyncpg>=0.32,<1"]
-api = ["fastapi>=0.162,<1", "uvicorn>=0.54,<1", "python-multipart>=0.0.20,<0.1"]  # python-multipart: file uploads
+api = ["fastapi>=0.162,<1", "uvicorn>=0.54,<1", "python-multipart>=0.0.20,<0.1", "argon2-cffi>=25.1,<26"]  # python-multipart: file uploads; argon2-cffi: password hashes
 dev = ["pytest>=9.1,<10", "httpx>=0.28,<1"]  # httpx: FastAPI's TestClient
 
 [tool.setuptools.packages.find]

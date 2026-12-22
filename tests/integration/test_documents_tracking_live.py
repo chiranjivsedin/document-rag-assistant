@@ -13,7 +13,6 @@ import time
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from rag import database
 from rag.api import app as api_app
@@ -108,7 +107,7 @@ def db_url():
 
 
 @pytest.fixture
-def setup(db_url, tmp_path, monkeypatch):
+def setup(db_url, tmp_path, monkeypatch, live_auth, signed_in):
     """A real library (documents table + chunks table in PostgreSQL) behind the API, with the SQL pipeline."""
     settings = get_settings({"DATABASE_URL": db_url, "DOCUMENTS_DIR": str(tmp_path), "VECTOR_TABLE": CHUNKS_TABLE})
     repository = DocumentRepository(db_url, table=DOCUMENTS_TABLE)
@@ -118,8 +117,8 @@ def setup(db_url, tmp_path, monkeypatch):
     monkeypatch.setattr(api_app, "run_ingest", pipeline)
     monkeypatch.setattr(api_app, "check_services", lambda settings, need_chat_model: [])
     services = Services(settings=settings, store=None, chat_model=None)
-    client = TestClient(api_app.create_app(settings, services=services, library=library),
-                        raise_server_exceptions=False)
+    client = signed_in(api_app.create_app(settings, services=services, library=library, auth=live_auth),
+                       raise_server_exceptions=False)
     return client, library, pipeline
 
 

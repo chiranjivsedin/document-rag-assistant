@@ -6,6 +6,9 @@ Endpoints are plain `def` functions: FastAPI runs them in a thread pool, so a sl
 block other requests, and the synchronous vector-store calls work exactly as they do in the scripts.
 Ingestion jobs are tracked in memory (see rag.api.jobs): run a single worker process, and expect job
 history to be gone after a restart.
+
+Every request needs a signed-in user except the few public ones (rag.api.auth): users are added with
+scripts/create_user.py and sign in at POST /auth/login.
 """
 
 import logging
@@ -18,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langchain_core.documents import Document
 
+from rag.api.auth import RequireSignIn, auth_routes, current_user
 from rag.api.comparison import comparison_routes
 from rag.api.documents import UploadSizeLimit, document_routes
 from rag.api.errors import backend_failure
@@ -35,6 +39,8 @@ from rag.api.schemas import (
     IngestJobResponse,
     IngestReportBody,
 )
+from rag.auth.sessions import Authenticator
+from rag.auth.store import UserStore
 from rag.comparison.answer import Coverage
 from rag.comparison.model import DEFAULT_COMPARISON_PRODUCT, extraction_fingerprint
 from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
@@ -66,14 +72,18 @@ INGEST_FAILED = "Ingestion failed unexpectedly; see the server log."
 
 def create_app(settings: Settings | None = None, services: Services | None = None,
                library: DocumentLibrary | None = None, tags: TagRepository | None = None,
-               change_store: ChangeStore | None = None) -> FastAPI:
-    """Build the app. `services`, `library`, `tags` and `change_store` can be passed in prebuilt (tests); otherwise
-    they are built on first use."""
+               change_store: ChangeStore | None = None, auth: Authenticator | None = None) -> FastAPI:
+    """Build the app. `services`, `library`, `tags`, `change_store` and `auth` can be passed in prebuilt (tests);
+    otherwise they are built on first use."""
     settings = settings or get_settings()
     app = FastAPI(title="Docs Assistant API", version="0.1.0")
     app.state.settings = settings
-    # Added before CORS, so CORS stays the outer layer and its headers reach the browser on a 413 too.
+    # Added before CORS, so CORS stays the outer layer and its headers reach the browser on a 413 (and 401) too.
     app.add_middleware(UploadSizeLimit, max_upload_mb=settings.max_upload_mb)
+    # Outside the upload limit, so a request without a session is refused before any upload is read.
+    web_app = {"is_path": lambda method, path: False}  # set once the web app is served (serve_frontend)
+    app.add_middleware(RequireSignIn, get_auth=lambda: get_auth(),
+                       web_app_path=lambda method, path: web_app["is_path"](method, path))
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(settings.api_cors_origins),
@@ -83,7 +93,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     # Built on the first request that needs them, not at startup, so the API (and /health) still
     # starts while Docker or Ollama is down. A failed build isn't cached; the next request retries.
-    built = {"services": services, "library": library, "tags": tags, "change_store": change_store}
+    built = {"services": services, "library": library, "tags": tags, "change_store": change_store, "auth": auth}
     build_lock = threading.Lock()
 
     def get_services() -> Services:
@@ -104,6 +114,12 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 built["tags"] = build_tags(settings)
             return built["tags"]
 
+    def get_auth() -> Authenticator:
+        with build_lock:
+            if built["auth"] is None:
+                built["auth"] = build_auth(settings)
+            return built["auth"]
+
     def get_change_store() -> ChangeStore:
         with build_lock:
             if built["change_store"] is None:
@@ -120,14 +136,19 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=error)
         return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
-    @app.get("/health", response_model=HealthResponse, responses={503: {"model": HealthResponse}})
-    def health(response: Response) -> HealthResponse:
-        """Whether Ollama (with both models) and the database are reachable: 200 if so, 503 if not."""
+    @app.get("/health", response_model=HealthResponse, response_model_exclude_none=True,
+             responses={503: {"model": HealthResponse}})
+    def health(request: Request, response: Response) -> HealthResponse:
+        """Whether the model services and the database are reachable: 200 if so, 503 if not. Signed out, only the
+        status is given: model names and problem details are for signed-in users."""
         problems = check_services(settings, need_chat_model=True)
         if problems:
             response.status_code = 503
+        status = "unavailable" if problems else "ok"
+        if current_user(request) is None:
+            return HealthResponse(status=status)
         return HealthResponse(
-            status="unavailable" if problems else "ok",
+            status=status,
             llm_model=settings.llm_model,
             embedding_model=settings.embedding_model,
             problems=problems,
@@ -322,11 +343,13 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             )
         return _job_body(job)
 
+    app.include_router(auth_routes(settings, get_auth))
     app.include_router(document_routes(settings, get_library, jobs, start_indexing_if_idle))
     app.include_router(tag_routes(settings, get_tags))
     app.include_router(comparison_routes(settings, get_change_store, get_tags, jobs, prepare_jobs))
     if settings.frontend_dist:
-        serve_frontend(app, Path(settings.frontend_dist))  # last: it reserves the paths of the routes above
+        # last: it reserves the paths of the routes above
+        web_app["is_path"] = serve_frontend(app, Path(settings.frontend_dist))
     return app
 
 
@@ -338,6 +361,15 @@ def build_tags(settings: Settings) -> TagRepository:
     tags.create_tables()
     tags.seed()
     return tags
+
+
+def build_auth(settings: Settings) -> Authenticator:
+    """Sign-in over the users and sessions tables, created on first use."""
+    if not settings.database_url:
+        raise ValueError("DATABASE_URL is required for sign-in")
+    users = UserStore(settings.database_url)
+    users.create_tables()
+    return Authenticator(users, session_hours=settings.session_hours)
 
 
 def failure_message(error: Exception) -> str:

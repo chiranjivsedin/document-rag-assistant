@@ -18,6 +18,7 @@ the file system can't hold (e.g. "<" or "*" on Windows) is a plain miss, like an
 """
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -68,8 +69,11 @@ class _BuildFiles(StaticFiles):
         return response
 
 
-def serve_frontend(app: FastAPI, dist: Path) -> None:
-    """Serve the build in `dist` at /. Call after every API route is added: their paths are reserved here."""
+def serve_frontend(app: FastAPI, dist: Path) -> Callable[[str, str], bool]:
+    """Serve the build in `dist` at /. Call after every API route is added: their paths are reserved here.
+
+    Returns `is_web_app(method, path)`: whether a request is for the web app's own files rather than the API (sign-in
+    lets those through: the page holds no data)."""
     if not (dist / INDEX).is_file():
         raise RuntimeError(
             f"FRONTEND_DIST is set to '{dist}', which is '{os.path.abspath(dist)}' from the folder the API started "
@@ -97,6 +101,11 @@ def serve_frontend(app: FastAPI, dist: Path) -> None:
         await response(scope, receive, send)
 
     app.router.default = web_app
+
+    def is_web_app(method: str, path: str) -> bool:
+        return method in ("GET", "HEAD") and _first_segment(path) not in reserved
+
+    return is_web_app
 
 
 def _api_prefixes(app: FastAPI) -> set[str]:

@@ -8,7 +8,6 @@ import os
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from rag import database
 from rag.api import app as api_app
@@ -45,7 +44,7 @@ def db_url():
 
 
 @pytest.fixture
-def client(db_url, tmp_path, monkeypatch):
+def client(db_url, tmp_path, monkeypatch, live_auth, signed_in):
     # These tests cover storage and the endpoints; uploads mustn't start real indexing here (that is
     # test_documents_tracking_live's job), so the services are reported down.
     monkeypatch.setattr(api_app, "check_services", lambda settings, need_chat_model: ["not in this test"])
@@ -53,7 +52,7 @@ def client(db_url, tmp_path, monkeypatch):
     repository = DocumentRepository(db_url, table=DOCUMENTS_TABLE)
     repository.create_table()
     library = DocumentLibrary(DocumentStorage(tmp_path, max_bytes=1024 * 1024), repository, index_access(settings))
-    return TestClient(api_app.create_app(settings, library=library), raise_server_exceptions=False)
+    return signed_in(api_app.create_app(settings, library=library, auth=live_auth), raise_server_exceptions=False)
 
 
 def chunk_sources(db_url):
@@ -99,7 +98,7 @@ def test_upload_list_open_and_delete(client, db_url, tmp_path):
     assert [d["id"] for d in client.get("/documents").json()["documents"]] == [other["id"]]
 
 
-def test_upload_with_a_tag_list_and_filter(db_url, tmp_path, monkeypatch):
+def test_upload_with_a_tag_list_and_filter(db_url, tmp_path, monkeypatch, live_auth, signed_in):
     """The master lists in real tables: an upload must use their codes, its extra tags are stored, listed and
     filtered on."""
     monkeypatch.setattr(api_app, "check_services", lambda settings, need_chat_model: ["not in this test"])
@@ -113,7 +112,7 @@ def test_upload_with_a_tag_list_and_filter(db_url, tmp_path, monkeypatch):
     workflow = tags.add_value("module", "workflow", "Workflow")
     library = DocumentLibrary(DocumentStorage(tmp_path, max_bytes=1024 * 1024), repository, index_access(settings),
                               tags=tags)
-    client = TestClient(api_app.create_app(settings, library=library), raise_server_exceptions=False)
+    client = signed_in(api_app.create_app(settings, library=library, auth=live_auth), raise_server_exceptions=False)
     form = {"product": "content-management", "version": "24.4", "doc_type": "release-notes"}
 
     refused = client.post("/documents", data={**form, "version": "9.9"},

@@ -19,9 +19,10 @@ class ErrorResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok", "unavailable"]
-    llm_model: str
-    embedding_model: str
-    problems: list[str]  # one plain-English line per problem; empty when status is "ok"
+    # The rest only for a signed-in user (left out of the response otherwise).
+    llm_model: str | None = None
+    embedding_model: str | None = None
+    problems: list[str] | None = None  # one plain-English line per problem; empty when status is "ok"
 
 
 class ChatRequest(BaseModel):

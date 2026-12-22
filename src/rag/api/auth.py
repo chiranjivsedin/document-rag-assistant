@@ -1,0 +1,150 @@
+"""Sign-in for the HTTP API: the /auth endpoints, and RequireSignIn, which refuses every request without a valid
+session unless it is explicitly public.
+
+Deny by default: RequireSignIn sits in front of every route, so a new endpoint is protected without anyone
+remembering to protect it. Public are only:
+- POST /auth/login and POST /auth/logout;
+- GET /health (signed out it says only "ok" or "unavailable", no model names or problem details);
+- with FRONTEND_DIST, GET/HEAD of the web app's own files (the page itself holds no data; everything it shows comes
+  from the API).
+
+The session token travels in an HttpOnly, SameSite=Strict cookie (Secure unless SESSION_COOKIE_SECURE=false), so
+page scripts can't read it and other sites can't send it. The /docs pages and the OpenAPI schema need a session too.
+"""
+
+import logging
+from collections.abc import Callable
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, ConfigDict, StringConstraints
+from starlette.concurrency import run_in_threadpool
+from starlette.requests import HTTPConnection
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from rag.api.errors import backend_failure
+from rag.api.schemas import ErrorResponse
+from rag.auth.sessions import SESSION_COOKIE, Authenticator
+from rag.auth.store import User
+from rag.config import Settings
+
+logger = logging.getLogger(__name__)
+
+SIGN_IN_REQUIRED = "Sign in required."
+WRONG_CREDENTIALS = "Wrong username or password."
+SIGN_IN_UNAVAILABLE = "Sign-in is unavailable right now. Try again shortly."
+PUBLIC = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/health"), ("HEAD", "/health")}
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+
+
+class CurrentUser(BaseModel):
+    username: str
+    display_name: str
+    role: str
+
+
+def session_token(scope: Scope) -> str | None:
+    """The session token from the request's cookie, if any."""
+    return HTTPConnection(scope).cookies.get(SESSION_COOKIE) or None
+
+
+def current_user(request: Request) -> User | None:
+    """The signed-in user RequireSignIn found for this request, or None."""
+    return getattr(request.state, "user", None)
+
+
+class RequireSignIn:
+    """ASGI middleware: looks up the session cookie's user (request.state.user) and answers 401 to any request that
+    isn't public when nobody is signed in. `web_app_path(method, path)` tells which requests are the web app's files."""
+
+    def __init__(self, app: ASGIApp, get_auth: Callable[[], Authenticator],
+                 web_app_path: Callable[[str, str], bool]):
+        self.app = app
+        self.get_auth = get_auth
+        self.web_app_path = web_app_path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        method, path = scope["method"], scope["path"]
+        public = (method, path) in PUBLIC or self.web_app_path(method, path)
+        token = session_token(scope)
+        user = None
+        if token:
+            try:
+                user = await run_in_threadpool(lambda: self.get_auth().user_for(token))
+            except Exception as error:
+                logger.warning("Couldn't check a session", exc_info=error)
+                if not public:  # fail closed: without a working session check, only public requests go on
+                    await JSONResponse({"detail": SIGN_IN_UNAVAILABLE}, status_code=503)(scope, receive, send)
+                    return
+        scope.setdefault("state", {})["user"] = user
+        if user is None and not public:
+            await JSONResponse({"detail": SIGN_IN_REQUIRED}, status_code=401)(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
+
+
+def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator]) -> APIRouter:
+    router = APIRouter(prefix="/auth", tags=["auth"])
+    cookie = {"httponly": True, "secure": settings.session_cookie_secure, "samesite": "strict", "path": "/"}
+
+    def authenticator() -> Authenticator:
+        try:
+            return get_auth()
+        except Exception as error:
+            logger.error("Sign-in is unavailable", exc_info=error)
+            raise HTTPException(status_code=503, detail=SIGN_IN_UNAVAILABLE) from None
+
+    @router.post("/login", response_model=CurrentUser,
+                 responses={401: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
+    def login(body: LoginRequest, request: Request, response: Response) -> CurrentUser:
+        """Sign in: a right username and password set the session cookie. Any wrong detail gives the same 401."""
+        auth = authenticator()
+        try:
+            auth.sign_out(request.cookies.get(SESSION_COOKIE))  # a sign-in always starts a fresh session
+            result = auth.sign_in(body.username, body.password)
+        except Exception as error:
+            failure = backend_failure(error)
+            if failure is None:
+                raise
+            logger.warning("Sign-in failed on a backend error", exc_info=error)
+            raise HTTPException(status_code=503, detail=SIGN_IN_UNAVAILABLE) from None
+        if result is None:
+            logger.info("Failed sign-in for %r from %s", body.username[:64], request.client.host if request.client else "?")
+            raise HTTPException(status_code=401, detail=WRONG_CREDENTIALS)
+        user, token = result
+        logger.info("User %s signed in", user.username)
+        response.set_cookie(SESSION_COOKIE, token, max_age=settings.session_hours * 3600, **cookie)
+        return CurrentUser(username=user.username, display_name=user.display_name, role=user.role)
+
+    @router.post("/logout", status_code=204)
+    def logout(request: Request) -> Response:
+        """Sign out: ends this browser's session (if any) and removes its cookie. Always succeeds for the browser: if
+        the database can't be reached, the cookie is still removed (the stored session then simply expires)."""
+        token = request.cookies.get(SESSION_COOKIE)
+        if token:
+            try:
+                get_auth().sign_out(token)
+            except Exception as error:
+                logger.warning("Sign-out couldn't end the stored session", exc_info=error)
+        response = Response(status_code=204)
+        response.delete_cookie(SESSION_COOKIE, **cookie)
+        return response
+
+    @router.get("/me", response_model=CurrentUser, responses={401: {"model": ErrorResponse}})
+    def me(request: Request) -> CurrentUser:
+        """Who is signed in (401 when nobody is: RequireSignIn answers that before this runs)."""
+        user = current_user(request)
+        if user is None:  # not reachable through RequireSignIn; kept so the endpoint is safe on its own
+            raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
+        return CurrentUser(username=user.username, display_name=user.display_name, role=user.role)
+
+    return router

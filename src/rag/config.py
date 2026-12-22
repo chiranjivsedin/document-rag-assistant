@@ -62,6 +62,10 @@ class Settings:
     # on a server that can't download them, after copying them there) and how many CPU threads to use (None = all).
     embedding_cache_dir: str | None = None
     embedding_threads: int | None = None
+    # Sign-in (rag.api.auth): how long a session lasts from sign-in, and whether its cookie is marked Secure (sent
+    # only over HTTPS; browsers also accept it on http://localhost and http://127.0.0.1 during development).
+    session_hours: int = 8
+    session_cookie_secure: bool = True
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -103,6 +107,8 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         chunk_context=_bool(env, "CHUNK_CONTEXT", False),
         embedding_cache_dir=(env.get("EMBEDDING_CACHE_DIR") or "").strip() or None,
         embedding_threads=_int(env, "EMBEDDING_THREADS", 0) or None,
+        session_hours=_int(env, "SESSION_HOURS", 8),
+        session_cookie_secure=_bool(env, "SESSION_COOKIE_SECURE", True),
     )
     _validate(settings)
     return settings
@@ -180,5 +186,7 @@ def _validate(s: Settings) -> None:
         raise ValueError("HYBRID_RRF_K must be 0 or more")
     if s.embedding_threads is not None and s.embedding_threads < 0:
         raise ValueError("EMBEDDING_THREADS must be 0 (all CPU threads) or more")
+    if not 1 <= s.session_hours <= 168:
+        raise ValueError("SESSION_HOURS must be from 1 to 168 (a week)")
     if s.max_upload_mb <= 0:
         raise ValueError("MAX_UPLOAD_MB must be greater than 0")

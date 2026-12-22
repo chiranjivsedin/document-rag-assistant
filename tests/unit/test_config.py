@@ -210,3 +210,13 @@ def test_a_voyage_provider_needs_a_voyage_model():
 def test_cross_version_duplicates_are_dropped_by_default():
     assert get_settings({}).dedupe_versions is True
     assert get_settings({"DEDUPE_VERSIONS": "false"}).dedupe_versions is False
+
+
+def test_session_settings():
+    defaults = get_settings({})
+    assert (defaults.session_hours, defaults.session_cookie_secure) == (8, True)
+    custom = get_settings({"SESSION_HOURS": "24", "SESSION_COOKIE_SECURE": "false"})
+    assert (custom.session_hours, custom.session_cookie_secure) == (24, False)
+    for bad in ("0", "169", "-1"):
+        with pytest.raises(ValueError, match="SESSION_HOURS"):
+            get_settings({"SESSION_HOURS": bad})

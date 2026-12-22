@@ -12,7 +12,6 @@ import time
 
 import psycopg
 import pytest
-from fastapi.testclient import TestClient
 
 from rag.api import app as api_app
 from rag.config import get_settings
@@ -32,7 +31,7 @@ DOCS = {
 
 
 @pytest.fixture(scope="module")
-def client(tmp_path_factory, monkeypatch_module):
+def client(tmp_path_factory, monkeypatch_module, live_auth, signed_in):
     db_url = os.environ.get("DATABASE_URL", LOCAL_DB)
     documents = tmp_path_factory.mktemp("documents")
     for relative, text in DOCS.items():
@@ -50,7 +49,7 @@ def client(tmp_path_factory, monkeypatch_module):
     # Ingestion through the API also keeps the document library's statuses: keep those in a table of our own.
     monkeypatch_module.setattr(api_app, "build_library", lambda settings: build_library(settings, table=DOCUMENTS_TABLE))
     settings = get_settings({"DATABASE_URL": db_url, "VECTOR_TABLE": TABLE, "DOCUMENTS_DIR": str(documents)})
-    yield TestClient(api_app.create_app(settings))
+    yield signed_in(api_app.create_app(settings, auth=live_auth))
     drop()
 
 

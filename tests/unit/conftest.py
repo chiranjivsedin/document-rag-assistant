@@ -1,4 +1,5 @@
-"""Shared fixtures: in-memory stand-ins for the document library's database parts (library and API tests)."""
+"""Shared fixtures: in-memory stand-ins for the document library's and sign-in's database parts (library and API
+tests), and a signed-in user for API tests that aren't about sign-in."""
 
 import dataclasses
 import threading
@@ -7,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from rag.auth.store import User, UserExists, check_display_name, check_role, check_username
 from rag.dms.index import IndexAccess
 from rag.dms.repository import DocumentRecord, DuplicateDocument, NewDocument
 from rag.dms.tags import (
@@ -389,3 +391,108 @@ def fake_index() -> FakeIndex:
 @pytest.fixture
 def fake_pipeline(fake_index) -> FakePipeline:
     return FakePipeline(fake_index)
+
+
+class FakeUserStore:
+    """Behaves like rag.auth.store.UserStore, in memory. `fail_on` makes a method raise."""
+
+    def __init__(self):
+        self.users: dict[int, User] = {}
+        self.sessions: dict[str, dict] = {}
+        self.logins: list[tuple[int, datetime]] = []
+        self.fail_on: dict[str, BaseException] = {}
+
+    def _maybe_fail(self, method):
+        if method in self.fail_on:
+            raise self.fail_on[method]
+
+    def create_tables(self):
+        pass
+
+    def add_user(self, username, display_name, role, password_hash) -> User:
+        self._maybe_fail("add_user")
+        username, display_name, role = check_username(username), check_display_name(display_name), check_role(role)
+        if self.get_user(username):
+            raise UserExists(f"A user named '{username}' already exists.")
+        user = User(id=len(self.users) + 1, username=username, display_name=display_name, role=role, active=True,
+                    password_hash=password_hash)
+        self.users[user.id] = user
+        return user
+
+    def get_user(self, username):
+        self._maybe_fail("get_user")
+        return next((u for u in self.users.values() if u.username == username.strip().lower()), None)
+
+    def set_active(self, user_id, active) -> bool:
+        if user_id not in self.users:
+            return False
+        self.users[user_id] = dataclasses.replace(self.users[user_id], active=active)
+        if not active:
+            self.sessions = {h: s for h, s in self.sessions.items() if s["user_id"] != user_id}
+        return True
+
+    def set_password_hash(self, user_id, password_hash):
+        self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash)
+
+    def record_login(self, user_id, when):
+        self.logins.append((user_id, when))
+
+    def add_session(self, token_hash, user_id, created, expires):
+        self._maybe_fail("add_session")
+        self.sessions[token_hash] = {"user_id": user_id, "created": created, "expires": expires, "last_used": created}
+
+    def session_user(self, token_hash, now):
+        self._maybe_fail("session_user")
+        session = self.sessions.get(token_hash)
+        if session is None or session["expires"] <= now:
+            return None
+        user = self.users.get(session["user_id"])
+        if user is None or not user.active:
+            return None
+        session["last_used"] = now
+        return user
+
+    def delete_session(self, token_hash):
+        self._maybe_fail("delete_session")
+        self.sessions.pop(token_hash, None)
+
+    def delete_expired_sessions(self, now) -> int:
+        expired = [h for h, s in self.sessions.items() if s["expires"] <= now]
+        for token_hash in expired:
+            del self.sessions[token_hash]
+        return len(expired)
+
+
+SIGNED_IN_TOKEN = "signed-in-by-the-test-fixture"
+SIGNED_IN = User(id=1, username="tester", display_name="Test User", role="admin", active=True, password_hash="")
+
+
+class AlwaysSignedIn:
+    """Stands in for rag.auth.sessions.Authenticator in API tests that aren't about sign-in: every request is made by
+    SIGNED_IN. Sign-in itself is tested with the real Authenticator (test_auth_api.py)."""
+
+    def user_for(self, token):
+        return SIGNED_IN
+
+    def sign_in(self, username, password):
+        return SIGNED_IN, "test-token"
+
+    def sign_out(self, token):
+        pass
+
+
+@pytest.fixture(autouse=True)
+def signed_in(monkeypatch):
+    """API apps built without an `auth` see every request as made by a signed-in user."""
+    from rag.api import app as api_app
+    from rag.api import auth as api_auth
+
+    monkeypatch.setattr(api_app, "build_auth", lambda settings: AlwaysSignedIn())
+    real_token = api_auth.session_token
+    # Apps given a real Authenticator (the sign-in tests) keep the real cookie; the rest get a token to look up.
+    monkeypatch.setattr(api_auth, "session_token", lambda scope: real_token(scope) or SIGNED_IN_TOKEN)
+
+
+@pytest.fixture
+def fake_users() -> FakeUserStore:
+    return FakeUserStore()
