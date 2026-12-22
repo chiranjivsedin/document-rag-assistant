@@ -2,6 +2,7 @@
 
 import type {
   ChatRequest,
+  CurrentUser,
   ChatResponse,
   ComparisonStatus,
   DocumentRecord,
@@ -36,13 +37,33 @@ export class ApiUnreachableError extends Error {
   }
 }
 
+/** The server's answer to a request made without a valid session (expired, signed out elsewhere, user disabled). */
+export const SIGN_IN_REQUIRED = "Sign in required.";
+
+let sessionEnded: (() => void) | null = null;
+
+/**
+ * Call `handler` whenever a request is refused because nobody is signed in (see useAuth). Other 401s, such as the
+ * tag lists' wrong admin key or a wrong password at sign-in, are ordinary errors for their own screen.
+ */
+export function onSessionEnded(handler: (() => void) | null) {
+  sessionEnded = handler;
+}
+
 async function send(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
   try {
-    return await fetch(path, init);
+    // Same-origin requests carry the session cookie (HttpOnly: this code never sees it).
+    response = await fetch(path, init);
   } catch (error) {
     if (init?.signal?.aborted) throw error; // the caller cancelled; not a connection problem
     throw new ApiUnreachableError(error);
   }
+  if (response.status === 401 && sessionEnded && path !== "/auth/login") {
+    const detail = errorDetail(await readJson(response.clone()), 401);
+    if (detail === SIGN_IN_REQUIRED) sessionEnded();
+  }
+  return response;
 }
 
 async function readJson(response: Response): Promise<unknown> {
@@ -73,9 +94,39 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   const response = await send("/health", { signal });
   const body = await readJson(response);
   if ((response.ok || response.status === 503) && isHealthResponse(body)) {
-    return body;
+    return { ...body, problems: body.problems ?? [] }; // signed out, the server leaves the details out
   }
   throw failure(response, body);
+}
+
+/** GET /auth/me: the signed-in user, or null when nobody is (401). */
+export async function getCurrentUser(signal?: AbortSignal): Promise<CurrentUser | null> {
+  const response = await send("/auth/me", { signal });
+  const body = await readJson(response);
+  if (response.status === 401) return null;
+  if (response.ok && isCurrentUser(body)) return body;
+  if (response.ok) throw new ApiError(response.status, "The signed-in user came back in an unexpected form.");
+  throw failure(response, body);
+}
+
+/** POST /auth/login. A wrong username or password is an ApiError with status 401 and the server's message. */
+export async function signIn(username: string, password: string): Promise<CurrentUser> {
+  const response = await send("/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await readJson(response);
+  if (response.ok && isCurrentUser(body)) return body;
+  if (response.ok) throw new ApiError(response.status, "The sign-in answer came back in an unexpected form.");
+  throw failure(response, body);
+}
+
+/** POST /auth/logout: ends this browser's session and removes its cookie (the server always answers 204). */
+export async function signOut(): Promise<void> {
+  const response = await send("/auth/logout", { method: "POST" });
+  if (response.status === 204) return;
+  throw failure(response, await readJson(response));
 }
 
 /** POST /chat. Can take a while (retrieval plus a model call); abort `signal` to stop waiting (the server still finishes). */
@@ -242,6 +293,12 @@ function failure(response: Response, body: unknown): Error {
 }
 
 function isHealthResponse(body: unknown): body is HealthResponse {
-  const value = body as HealthResponse | undefined;
-  return (value?.status === "ok" || value?.status === "unavailable") && Array.isArray(value.problems);
+  const value = body as Partial<HealthResponse> | undefined;
+  const status = value?.status;
+  return (status === "ok" || status === "unavailable") && (value?.problems === undefined || Array.isArray(value.problems));
+}
+
+function isCurrentUser(body: unknown): body is CurrentUser {
+  const value = body as Partial<CurrentUser> | undefined;
+  return typeof value?.username === "string" && typeof value.display_name === "string" && typeof value.role === "string";
 }

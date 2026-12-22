@@ -12,10 +12,23 @@ const TAGS = { categories: [
   ] },
 ] };
 
+const ME = { username: "asha", display_name: "Asha Rao", role: "user" };
+
+/** fetch for a signed-in user: /auth/me answers with ME, everything else with `handler`. */
+function signedIn(handler: (url: string) => Promise<Response>) {
+  return vi.fn(async (url: string) => (url === "/auth/me" ? Response.json(ME) : handler(url)));
+}
+
+/** Render the app and wait until it has confirmed the session and shows the shell. */
+async function renderApp() {
+  render(<App />);
+  await screen.findByRole("complementary", { name: "Main menu" });
+}
+
 beforeEach(() => {
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => Response.json(url === "/health" ? OK : url === "/tags" ? TAGS : ANSWER)),
+    signedIn(async (url) => Response.json(url === "/health" ? OK : url === "/tags" ? TAGS : ANSWER)),
   );
 });
 
@@ -35,15 +48,15 @@ async function askQuestion(user: ReturnType<typeof userEvent.setup>, text: strin
 }
 
 describe("App shell", () => {
-  it("is named Docs Assistant, for OpenText Content Suite", () => {
-    render(<App />);
+  it("is named Docs Assistant, for OpenText Content Suite", async () => {
+    await renderApp();
     const brand = screen.getByRole("complementary", { name: "Main menu" }).querySelector(".brand");
     expect(brand?.querySelector(".brand-name")?.textContent).toBe("Docs Assistant");
     expect(brand?.querySelector(".brand-sub")?.textContent).toBe("for OpenText Content Suite");
   });
 
   it("shows one tab per section and opens Chat by default", async () => {
-    render(<App />);
+    await renderApp();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(TABS.map((tab) => tab.label));
     expect(selectedTab()?.textContent).toBe("Chat");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Chat");
@@ -54,7 +67,7 @@ describe("App shell", () => {
   });
 
   it("switches tabs through the URL hash", async () => {
-    render(<App />);
+    await renderApp();
     await userEvent.click(screen.getByRole("tab", { name: "Ingestion" }));
     expect(window.location.hash).toBe("#ingestion");
     expect(await screen.findByRole("heading", { level: 1, name: "Ingestion" })).toBeTruthy();
@@ -62,28 +75,28 @@ describe("App shell", () => {
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1); // the hidden panels don't count
   });
 
-  it("opens the tab named in the hash on load", () => {
+  it("opens the tab named in the hash on load", async () => {
     window.location.hash = "#documents";
-    render(<App />);
+    await renderApp();
     expect(selectedTab()?.textContent).toBe("Documents");
   });
 
-  it("falls back to Chat for an unknown hash", () => {
+  it("falls back to Chat for an unknown hash", async () => {
     window.location.hash = "#nope";
-    render(<App />);
+    await renderApp();
     expect(selectedTab()?.textContent).toBe("Chat");
   });
 
   it("marks unbuilt sections as placeholders", async () => {
-    render(<App />);
+    await renderApp();
     await userEvent.click(screen.getByRole("tab", { name: "Release notes" }));
     expect((await screen.findByText(/not built yet/)).textContent).toContain("6F");
   });
 
   it("loads the document library when its tab is opened, not before", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/health" ? OK : { documents: [] })));
+    vi.stubGlobal("fetch", signedIn(async (url) => Response.json(url === "/health" ? OK : { documents: [] })));
     const fetch = vi.mocked(globalThis.fetch);
-    render(<App />);
+    await renderApp();
     expect(fetch.mock.calls.some(([url]) => url === "/documents")).toBe(false);
 
     await userEvent.click(screen.getByRole("tab", { name: "Documents" }));
@@ -93,8 +106,8 @@ describe("App shell", () => {
 
   it("shows a notice listing each problem when services are down", async () => {
     const down = { ...OK, status: "unavailable", problems: ["Can't reach Ollama.", "Can't connect to the database."] };
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(down, { status: 503 })));
-    render(<App />);
+    vi.stubGlobal("fetch", signedIn(async () => Response.json(down, { status: 503 })));
+    await renderApp();
     const alert = await screen.findByRole("alert");
     expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual(down.problems);
     expect(screen.getByText("Services unavailable")).toBeTruthy(); // sidebar status
@@ -105,7 +118,7 @@ describe("App shell", () => {
 describe("App: chat across the shell", () => {
   it("Release notes hands a version-scoped question to Chat without sending it", async () => {
     const fetch = vi.mocked(globalThis.fetch);
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     await user.click(screen.getByRole("tab", { name: "Release notes" }));
     const version = screen.getByRole("combobox", { name: "Version" });
@@ -124,7 +137,7 @@ describe("App: chat across the shell", () => {
   });
 
   it("keeps the chat history when switching tabs and back", async () => {
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     await askQuestion(user, "Q?");
     await user.click(screen.getByRole("tab", { name: "Release notes" }));
@@ -133,7 +146,7 @@ describe("App: chat across the shell", () => {
   });
 
   it("lists this session's questions in the sidebar and jumps back to one", async () => {
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     await askQuestion(user, "First question?");
     await user.click(screen.getByRole("tab", { name: "Ingestion" }));
@@ -143,7 +156,7 @@ describe("App: chat across the shell", () => {
 
   it("lists every question of a long session, newest first (regression)", async () => {
     // Only the last 8 used to be listed, so older questions couldn't be reached from the sidebar.
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     for (let n = 1; n <= 10; n++) await askQuestion(user, `Q${n}?`);
     const sidebar = screen.getByRole("complementary", { name: "Main menu" });
@@ -154,7 +167,7 @@ describe("App: chat across the shell", () => {
   }, 20_000); // types ten questions key by key: about 3.5–6 s alone, over 10 s beside the other test files
 
   it("New chat starts an empty conversation and clears the session list", async () => {
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     await askQuestion(user, "Old question?");
     expect(screen.getByText("This session")).toBeTruthy();
@@ -167,7 +180,7 @@ describe("App: chat across the shell", () => {
 
 describe("App: theme and menu", () => {
   it("switches the theme and remembers it in this browser", async () => {
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     const themes = screen.getByRole("radiogroup", { name: "Theme" });
     expect(within(themes).getByRole("radio", { name: "System" }).getAttribute("aria-checked")).toBe("true");
@@ -180,7 +193,7 @@ describe("App: theme and menu", () => {
   });
 
   it("opens the menu on small screens and closes it with Escape", async () => {
-    render(<App />);
+    await renderApp();
     const user = userEvent.setup();
     const open = screen.getByRole("button", { name: "Open menu" });
     await user.click(open);

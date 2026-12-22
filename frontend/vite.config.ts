@@ -15,6 +15,7 @@ export default defineConfig({
       "/documents": API,
       "/tags": API,
       "/comparison": API,
+      "/auth": API,
     },
   },
   test: {

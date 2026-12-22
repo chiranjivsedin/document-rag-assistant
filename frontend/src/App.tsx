@@ -16,6 +16,9 @@ import {
   TagIcon,
 } from "./components/Icons";
 import { useTheme, type Theme } from "./components/theme";
+import type { CurrentUser } from "./api/types";
+import { SignInPage } from "./features/auth/SignInPage";
+import { AuthProvider, useAuth } from "./features/auth/useAuth";
 import { ChatPage, type ChatPrefill, type HistoryItem } from "./features/chat/ChatPage";
 import { turnElementId } from "./features/chat/ChatTurn";
 import { IngestPage } from "./features/ingest/IngestPage";
@@ -56,6 +59,48 @@ function tabFromHash(): TabId {
 }
 
 export function App() {
+  return (
+    <AuthProvider>
+      <AuthGate />
+    </AuthProvider>
+  );
+}
+
+/** Nothing of the app (and none of its requests) until the server confirms who is signed in. */
+function AuthGate() {
+  const { state, recheck } = useAuth();
+  if (state.kind === "checking") {
+    return (
+      <main className="signin" aria-busy="true">
+        <p className="signin-checking" role="status">Checking your session…</p>
+      </main>
+    );
+  }
+  if (state.kind === "error") {
+    return (
+      <main className="signin">
+        <div className="signin-card">
+          <div className="banner banner-warn" role="alert">
+            <div className="banner-body">
+              <strong>Can't check your session.</strong>
+              <p>{state.message}</p>
+            </div>
+          </div>
+          <button type="button" className="button button-primary" onClick={recheck}>
+            Try again
+          </button>
+        </div>
+      </main>
+    );
+  }
+  if (state.kind === "signed-out") return <SignInPage sessionEnded={state.sessionEnded} />;
+  // Keyed by user: someone else signing in on this browser starts with a fresh app, not the last user's screens.
+  return <AppShell key={state.user.username} user={state.user} />;
+}
+
+function AppShell({ user }: { user: CurrentUser }) {
+  const { signOut } = useAuth();
+  const [signOutProblem, setSignOutProblem] = useState<string | null>(null);
   const [current, setCurrent] = useState<TabId>(tabFromHash);
   const [prefill, setPrefill] = useState<ChatPrefill | null>(null);
   const [chatSession, setChatSession] = useState(0); // a new value starts a fresh conversation
@@ -100,7 +145,12 @@ export function App() {
   };
 
   const tab = TABS.find((t) => t.id === current)!;
-  const model = health.state.kind === "ok" ? health.state.health.llm_model : null;
+  const model = health.state.kind === "ok" ? (health.state.health.llm_model ?? null) : null;
+
+  const leave = () => {
+    setSignOutProblem(null);
+    signOut().catch(() => setSignOutProblem("Couldn't sign out: the server can't be reached. You are still signed in."));
+  };
 
   // Every section stays mounted while another tab is open, so a pending answer, a running ingestion job's polling
   // and their results survive tab switches.
@@ -173,6 +223,26 @@ export function App() {
         )}
 
         <div className="sidebar-foot">
+          <div className="account">
+            <span className="account-avatar" aria-hidden="true">
+              {user.display_name.trim().charAt(0).toUpperCase() || "?"}
+            </span>
+            <span className="account-text">
+              <span className="account-name" title={user.display_name}>{user.display_name}</span>
+              <span className="account-detail">
+                {user.username}
+                {user.role === "admin" ? " · admin" : ""}
+              </span>
+            </span>
+            <button type="button" className="button button-ghost button-small" onClick={leave}>
+              Sign out
+            </button>
+          </div>
+          {signOutProblem && (
+            <p className="field-problem" role="alert">
+              {signOutProblem}
+            </p>
+          )}
           <HealthStatus state={health.state} onRecheck={health.recheck} />
           <div className="theme-switch" role="radiogroup" aria-label="Theme">
             {THEMES.map(({ value, label, icon: Icon }) => (

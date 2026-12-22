@@ -44,7 +44,9 @@ const LABELS: Record<HealthState["kind"], string> = {
 export function HealthStatus({ state, onRecheck }: { state: HealthState; onRecheck: () => void }) {
   const detail =
     state.kind === "ok"
-      ? `Chat model ${state.health.llm_model}, embedding model ${state.health.embedding_model}`
+      ? state.health.llm_model
+        ? `Chat model ${state.health.llm_model}, embedding model ${state.health.embedding_model}`
+        : "Details are shown when signed in"
       : state.kind === "unavailable"
         ? `${state.health.problems.length} problem${state.health.problems.length === 1 ? "" : "s"}`
         : state.kind === "error"

@@ -12,8 +12,12 @@ import {
   updateTagValue,
   documentFileUrl,
   errorDetail,
+  getCurrentUser,
   getHealth,
   getIngestJob,
+  onSessionEnded,
+  signIn,
+  signOut,
   listDocuments,
   postChat,
   startIngest,
@@ -282,5 +286,69 @@ describe("tags", () => {
     expect(headersOf(fetch).get("X-Admin-Key")).toBe("k");
     respond(409, { detail: "'24.4' is in use, so it can only be retired." });
     await expect(deleteTagValue("k", 7)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("signing in", () => {
+  const ME = { username: "asha", display_name: "Asha Rao", role: "user" };
+
+  it("getHealth accepts the signed-out answer, which has only a status", async () => {
+    respond(200, { status: "ok" });
+    expect(await getHealth()).toEqual({ status: "ok", problems: [] });
+    respond(503, { status: "unavailable" });
+    expect(await getHealth()).toEqual({ status: "unavailable", problems: [] });
+  });
+
+  it("getCurrentUser returns the user, or null when nobody is signed in", async () => {
+    const fetch = respond(200, ME);
+    expect(await getCurrentUser()).toEqual(ME);
+    expect(fetch).toHaveBeenCalledWith("/auth/me", expect.anything());
+    respond(401, { detail: "Sign in required." });
+    expect(await getCurrentUser()).toBeNull();
+    respond(503, { detail: "Sign-in is unavailable right now. Try again shortly." });
+    await expect(getCurrentUser()).rejects.toMatchObject({ status: 503 });
+    respond(200, { something: "else" });
+    await expect(getCurrentUser()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("signIn posts the username and password as JSON and returns the user", async () => {
+    const fetch = respond(200, ME);
+    expect(await signIn("asha", "correct horse battery")).toEqual(ME);
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/auth/login");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ username: "asha", password: "correct horse battery" });
+    expect(url).not.toContain("correct"); // never in the URL
+  });
+
+  it("signIn turns a refusal into an ApiError with the server's message", async () => {
+    respond(401, { detail: "Wrong username or password." });
+    await expect(signIn("asha", "nope")).rejects.toMatchObject({ status: 401, detail: "Wrong username or password." });
+  });
+
+  it("signOut accepts 204 and reports anything else", async () => {
+    const fetch = respond(204);
+    await signOut();
+    expect(fetch).toHaveBeenCalledWith("/auth/logout", expect.objectContaining({ method: "POST" }));
+    respond(500, { detail: "Something went wrong." });
+    await expect(signOut()).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it("reports a session ending only for 'Sign in required.', never for a refused sign-in", async () => {
+    const ended = vi.fn();
+    onSessionEnded(ended);
+    try {
+      respond(401, { detail: "Missing or wrong admin key." });
+      await expect(getTags()).rejects.toBeInstanceOf(ApiError);
+      respond(401, { detail: "Wrong username or password." });
+      await expect(signIn("asha", "nope")).rejects.toBeInstanceOf(ApiError);
+      expect(ended).not.toHaveBeenCalled();
+
+      respond(401, { detail: "Sign in required." });
+      await expect(listDocuments()).rejects.toMatchObject({ status: 401, detail: "Sign in required." });
+      expect(ended).toHaveBeenCalledTimes(1);
+    } finally {
+      onSessionEnded(null);
+    }
   });
 });

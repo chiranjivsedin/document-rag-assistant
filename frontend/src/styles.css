@@ -2778,3 +2778,90 @@ textarea {
   min-width: 8ch;
   text-align: center;
 }
+
+/* Sign-in: a centred card on the page background, shown until the server confirms a session. */
+.signin {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+}
+.signin-card {
+  width: min(380px, 100%);
+  display: grid;
+  gap: 16px;
+  padding: 28px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.06);
+}
+.signin-brand {
+  margin-bottom: 4px;
+}
+.signin-card h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+.signin-card .form-field input {
+  height: 40px;
+}
+.signin-submit {
+  justify-content: center;
+  height: 40px;
+}
+.signin-note {
+  margin: 0;
+}
+.signin-help,
+.signin-checking {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+/* The signed-in user, above the service status in the sidebar. */
+.account {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px 8px 8px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.account-avatar {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+.account-text {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+}
+.account-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+.account-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--text-3);
+}

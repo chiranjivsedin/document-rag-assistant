@@ -43,6 +43,14 @@ describe("health status", () => {
     expect(screen.queryByRole("alert")).toBeNull(); // no notice while all is well
   });
 
+  it("reads the short answer the server gives when nobody is signed in", async () => {
+    stubFetch(async () => Response.json({ status: "ok" }));
+    render(<Harness />);
+    expect(await screen.findByText("All services running")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("Details are shown when signed in");
+    expect(screen.getByRole("status").textContent).not.toContain("undefined");
+  });
+
   it("lists each problem in the notice when services are unavailable", async () => {
     stubFetch(async () => Response.json(DOWN, { status: 503 }));
     render(<Harness />);

@@ -2,9 +2,17 @@
 
 export interface HealthResponse {
   status: "ok" | "unavailable";
-  llm_model: string;
-  embedding_model: string;
-  problems: string[]; // one plain-English line per problem; empty when status is "ok"
+  // Given only to a signed-in user; signed out, /health says only ok or unavailable.
+  llm_model?: string;
+  embedding_model?: string;
+  problems: string[]; // one plain-English line per problem; empty when status is "ok" (getHealth fills it in)
+}
+
+/** POST /auth/login and GET /auth/me: who is signed in. */
+export interface CurrentUser {
+  username: string;
+  display_name: string;
+  role: "user" | "admin";
 }
 
 /** What one ingestion run did; each list holds paths relative to the documents folder. */
