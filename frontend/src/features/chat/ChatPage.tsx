@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 
 import { postChat } from "../../api/client";
-import { BUILTIN_KEYS, DEFAULT_TOP_K, type ChatRequest } from "../../api/types";
+import {
+  BUILTIN_KEYS,
+  DEFAULT_TOP_K,
+  MAX_HISTORY_ANSWER,
+  MAX_HISTORY_TURNS,
+  type ChatRequest,
+  type HistoryTurn,
+} from "../../api/types";
 import { describeError } from "../../components/ErrorMessage";
 import { FilterChips, type FilterSelection } from "../../components/FilterChips";
 import { AlertIcon, ArrowUpIcon, IndexIcon, SparkIcon, TagIcon } from "../../components/Icons";
@@ -32,6 +39,17 @@ export interface HistoryItem {
 interface Props {
   prefill?: ChatPrefill | null;
   onHistoryChange?: (items: HistoryItem[]) => void;
+}
+
+/**
+ * The open chat's last answered turns, oldest first, sent with a follow-up so the server can tell what it refers to.
+ * Failed, cancelled and waiting questions are left out: they have no answer to refer to.
+ */
+export function recentTurns(turns: Turn[]): HistoryTurn[] {
+  return turns
+    .flatMap((turn) => (turn.status === "answered" ? [{ question: turn.request.question, answer: turn.response.answer }] : []))
+    .slice(-MAX_HISTORY_TURNS)
+    .map((turn) => ({ ...turn, answer: turn.answer.slice(0, MAX_HISTORY_ANSWER) }));
 }
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
@@ -122,6 +140,8 @@ export function ChatPage({ prefill = null, onHistoryChange }: Props) {
       Object.entries(filters).filter(([key, codes]) => !(BUILTIN_KEYS as readonly string[]).includes(key) && codes.length > 0),
     );
     if (Object.keys(chosen).length > 0) request.tags = chosen;
+    const history = recentTurns(turns);
+    if (history.length > 0) request.history = history;
     setQuestion("");
     void send(request);
     setTimeout(() => questionBox.current?.focus(), 0); // the composer moves when the first question is sent

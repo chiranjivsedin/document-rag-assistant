@@ -14,6 +14,9 @@ DEFAULT_EMBEDDING_MODELS = {"ollama": "nomic-embed-text", "voyage": "voyage-4", 
 SUPPORTED_VECTOR_STORES = {"pgvector"}
 CLAUDE_EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "anthropic": "claude-opus-5-5"}
+# The model that rewrites a follow-up question into a complete one: a small task, so with Claude the small model;
+# with Ollama the answering model (no second model to pull and keep loaded).
+DEFAULT_REWRITE_MODELS = {"anthropic": "claude-haiku-5-5"}
 
 
 @dataclass(frozen=True)
@@ -64,6 +67,10 @@ class Settings:
     # only over HTTPS; browsers also accept it on http://localhost and http://127.0.0.1 during development).
     session_hours: int = 8
     session_cookie_secure: bool = True
+    # Follow-up questions (rag.generation.rewrite): with an earlier turn sent along, the question is first rewritten
+    # into a complete one by rewrite_model (same provider as LLM_PROVIDER). Off = every question is searched as asked.
+    follow_ups: bool = True
+    rewrite_model: str = ""
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -106,6 +113,9 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         embedding_threads=_int(env, "EMBEDDING_THREADS", 0) or None,
         session_hours=_int(env, "SESSION_HOURS", 8),
         session_cookie_secure=_bool(env, "SESSION_COOKIE_SECURE", True),
+        follow_ups=_bool(env, "FOLLOW_UPS", True),
+        rewrite_model=((env.get("REWRITE_MODEL") or "").strip() or DEFAULT_REWRITE_MODELS.get(llm_provider)
+                       or env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, "")),
     )
     _validate(settings)
     return settings
@@ -161,6 +171,9 @@ def _validate(s: Settings) -> None:
     if not s.extraction_model.startswith("claude-"):
         raise ValueError(f"EXTRACTION_MODEL {s.extraction_model!r} is not a Claude model; set e.g. "
                          "EXTRACTION_MODEL=claude-opus-5-5, or remove the line to use that default")
+    if s.llm_provider == "anthropic" and not s.rewrite_model.startswith("claude-"):
+        raise ValueError(f"REWRITE_MODEL {s.rewrite_model!r} is not a Claude model; set e.g. "
+                         "REWRITE_MODEL=claude-haiku-5-5, or remove the line to use that default")
     if s.claude_effort not in CLAUDE_EFFORTS:
         raise ValueError(f"CLAUDE_EFFORT must be one of {', '.join(CLAUDE_EFFORTS)}, got {s.claude_effort!r}")
     if s.vector_store not in SUPPORTED_VECTOR_STORES:

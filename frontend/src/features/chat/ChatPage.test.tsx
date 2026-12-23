@@ -662,3 +662,115 @@ describe("ChatPage, the AI notice", () => {
     expect(screen.getAllByText(NOTICE)).toHaveLength(1);
   });
 });
+
+describe("ChatPage: follow-up questions send the conversation", () => {
+  /** fetch stand-in answering each POST /chat with the next of `replies` (an Error = the request fails). */
+  function replies(...answers: Array<string | Error>) {
+    const requests: Array<Record<string, unknown>> = [];
+    let call = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        requests.push(JSON.parse(init.body as string));
+        const reply = answers[Math.min(call++, answers.length - 1)];
+        if (reply instanceof Error) throw reply;
+        return Response.json({ ...ANSWERED, answer: reply });
+      }),
+    );
+    return requests;
+  }
+
+  async function askAndWait(user: ReturnType<typeof userEvent.setup>, question: string, settled: RegExp) {
+    await user.type(screen.getByLabelText("Question"), question);
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    await screen.findAllByText(settled);
+  }
+
+  it("sends nothing with the first question, then the earlier turns, oldest first", async () => {
+    const requests = replies("First answer [1].", "Second answer [1].", "Third answer [1].");
+    render(<ChatPage />, { wrapper });
+    const user = userEvent.setup();
+    await askAndWait(user, "What is deprecated in 24.4?", /First answer/);
+    await askAndWait(user, "And in 23.4?", /Second answer/);
+    await askAndWait(user, "Why?", /Third answer/);
+
+    expect(requests[0]).not.toHaveProperty("history");
+    expect(requests[1].history).toEqual([{ question: "What is deprecated in 24.4?", answer: "First answer [1]." }]);
+    expect(requests[2].history).toEqual([
+      { question: "What is deprecated in 24.4?", answer: "First answer [1]." },
+      { question: "And in 23.4?", answer: "Second answer [1]." },
+    ]);
+  }, 15_000);
+
+  it("sends only the last 4 answered turns, each answer cut to 2,000 characters", async () => {
+    const long = "x".repeat(2500);
+    const requests = replies("A1 [1].", "A2 [1].", "A3 [1].", "A4 [1].", long, "A6 [1].");
+    render(<ChatPage />, { wrapper });
+    const user = userEvent.setup();
+    for (const [n, settled] of [[1, /A1/], [2, /A2/], [3, /A3/], [4, /A4/], [5, /xxxx/], [6, /A6/]] as const) {
+      await askAndWait(user, `Question ${n}?`, settled);
+    }
+    const history = requests[5].history as Array<{ question: string; answer: string }>;
+    expect(history.map((turn) => turn.question)).toEqual(["Question 2?", "Question 3?", "Question 4?", "Question 5?"]);
+    expect(history[3].answer).toBe("x".repeat(2000));
+  }, 30_000);
+
+  it("leaves out questions that failed or were cancelled", async () => {
+    const requests = replies("First answer [1].", new TypeError("Failed to fetch"), "Third answer [1].");
+    render(<ChatPage />, { wrapper });
+    const user = userEvent.setup();
+    await askAndWait(user, "What is deprecated?", /First answer/);
+    await user.type(screen.getByLabelText("Question"), "Lost question?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    await screen.findByRole("alert");
+    await askAndWait(user, "And in 23.4?", /Third answer/);
+    expect(requests[2].history).toEqual([{ question: "What is deprecated?", answer: "First answer [1]." }]);
+  }, 15_000);
+
+  it("a new chat starts with no history", async () => {
+    const requests = replies("First answer [1].", "Fresh answer [1].");
+    const { rerender } = render(<ChatPage key={1} />, { wrapper });
+    const user = userEvent.setup();
+    await askAndWait(user, "What is deprecated?", /First answer/);
+    rerender(<ChatPage key={2} />); // what New chat does (App.tsx keys the chat page by its session)
+    await askAndWait(user, "And in 23.4?", /Fresh answer/);
+    expect(requests[1]).not.toHaveProperty("history");
+  }, 15_000);
+});
+
+describe("ChatPage, the question a follow-up was searched as", () => {
+  const REWRITTEN = "What is deprecated in Content Management 23.4?";
+
+  it("shows what a rewritten follow-up was searched for, with the question as typed kept as the heading", async () => {
+    answer({ ...ANSWERED, standalone_question: REWRITTEN });
+    render(<ChatPage />, { wrapper });
+    await ask("And in 23.4?");
+    await screen.findByText(`Searched for: “${REWRITTEN}”`);
+    expect(screen.getByRole("heading", { name: "And in 23.4?" })).toBeTruthy();
+  });
+
+  it("shows nothing when the question was searched as asked", async () => {
+    answer({ ...ANSWERED, standalone_question: null });
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText("Answered by gemma3:4b in 18.4 s");
+    expect(screen.queryByText(/Searched for/)).toBeNull();
+  });
+
+  it("also shows it on a no-answer reply, where a wrong rewrite matters most", async () => {
+    answer({ answer: NO_ANSWER, no_answer: true, sources: [], model: "gemma3:4b", elapsed_ms: 900,
+      standalone_question: REWRITTEN });
+    render(<ChatPage />, { wrapper });
+    await ask("And in 23.4?");
+    await screen.findByText("No answer found in the documents.");
+    expect(screen.getByText(`Searched for: “${REWRITTEN}”`)).toBeTruthy();
+  });
+
+  it("shows the server's text as plain text, never as markup", async () => {
+    answer({ ...ANSWERED, standalone_question: '<img src=x onerror="alert(1)"> deprecated?' });
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("And that?");
+    await screen.findByText('Searched for: “<img src=x onerror="alert(1)"> deprecated?”');
+    expect(container.querySelector("img")).toBeNull();
+  });
+});

@@ -216,3 +216,25 @@ def test_session_settings():
     for bad in ("0", "169", "-1"):
         with pytest.raises(ValueError, match="SESSION_HOURS"):
             get_settings({"SESSION_HOURS": bad})
+
+
+def test_follow_ups_are_on_and_rewritten_by_the_answering_model_with_ollama():
+    s = get_settings({})
+    assert (s.follow_ups, s.rewrite_model) == (True, "gemma3:4b")
+    assert get_settings({"LLM_MODEL": "llama3.2:3b"}).rewrite_model == "llama3.2:3b"
+
+
+def test_follow_ups_are_rewritten_by_claude_haiku_with_claude():
+    s = get_settings({"LLM_PROVIDER": "anthropic"})
+    assert s.rewrite_model == "claude-haiku-5-5"
+    assert get_settings({"LLM_PROVIDER": "anthropic", "REWRITE_MODEL": "claude-sonnet-5-5"}).rewrite_model == \
+        "claude-sonnet-5-5"
+
+
+def test_follow_ups_can_be_turned_off():
+    assert get_settings({"FOLLOW_UPS": "false"}).follow_ups is False
+
+
+def test_the_rewrite_model_must_be_a_claude_model_with_claude():
+    with pytest.raises(ValueError, match="REWRITE_MODEL"):
+        get_settings({"LLM_PROVIDER": "anthropic", "REWRITE_MODEL": "gemma3:4b"})

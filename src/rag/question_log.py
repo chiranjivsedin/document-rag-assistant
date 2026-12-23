@@ -63,14 +63,20 @@ def log_entry(
     doc_type: str | None = None,
     tags: Mapping[str, Sequence[str]] | None = None,
     comparison: dict | None = None,
+    standalone_question: str | None = None,
+    history_turns: int = 0,
 ) -> dict:
     """One log entry. `outcome`: "answered", "no_answer", "unavailable" or "error"; `passages`: every passage given to
     the model, numbered as the answer cites them; `error`: a client-safe reason (never an exception's message);
-    `comparison`: set for a version comparison (its range, coverage and how many items were given and cited)."""
+    `comparison`: set for a version comparison (its range, coverage and how many items were given and cited);
+    `standalone_question`: the complete question a follow-up was rewritten into (what was searched), with
+    `history_turns` earlier turns sent along."""
     cited = cited_numbers(answer or "")
     return {
         "time": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
         "question": question,
+        "standalone_question": standalone_question,
+        "history_turns": history_turns,
         "product": product,
         "version": version,
         "doc_type": doc_type,

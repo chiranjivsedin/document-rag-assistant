@@ -1,0 +1,114 @@
+{
+  "about": "Multi-turn test set for rewriting follow-up questions (scripts/score_follow_ups.py). Questions follow the kinds asked about the OpenText library; the earlier answers are short made-up summaries, not document text. A turn with 'expect' is scored: the question finally searched (rewritten or as asked) must contain one alternative of every 'contains' group and none of 'excludes'; 'rewritten' (if given) says whether it must or must not be rewritten; 'comparison' (if given) whether the app must recognise it as a version comparison (against 'versions', the master Version list).",
+  "versions": ["16.0", "16.2", "20.2", "21.1", "21.2", "22.4", "23.1", "23.2", "23.3", "23.4", "24.1", "24.2", "24.3", "24.4", "25.1", "25.2", "25.3", "25.4", "26.1", "26.2", "26.3", "26.4"],
+  "products": ["content-management", "Content Management", "documentum", "Documentum", "infoarchive", "InfoArchive", "vim", "VIM"],
+  "conversations": [
+    {"id": "version-switch", "turns": [
+      {"question": "What is deprecated in Content Management 24.4?",
+       "answer": "In 24.4 the Classic View and the old HTML editor are deprecated [1]. The Partner Database is planned for removal [2]."},
+      {"question": "And in 23.4?",
+       "expect": {"contains": [["23.4"], ["deprecat"], ["Content Management", "content-management"]], "excludes": ["24.4"], "rewritten": true, "comparison": false},
+       "answer": "In 23.4 the legacy search forms were deprecated [1]."},
+      {"question": "What replaces the HTML editor?",
+       "expect": {"contains": [["HTML editor"], ["replac"]]}}
+    ]},
+    {"id": "pronoun", "turns": [
+      {"question": "When will the Partner Database be discontinued?",
+       "answer": "The Partner Database is deprecated and planned for removal in 25.2 [1]."},
+      {"question": "What replaces it?",
+       "expect": {"contains": [["Partner Database"], ["replac"]], "rewritten": true}}
+    ]},
+    {"id": "comparison-follow-up", "turns": [
+      {"question": "What changed between 23.4 and 24.4?",
+       "answer": "Covers 3 releases after 23.4 up to 24.4. New: search facets [1]. Removed: the old search [2]."},
+      {"question": "And since 22.4?",
+       "expect": {"contains": [["22.4"], ["chang", "new", "differ"]], "excludes": ["23.4"], "rewritten": true, "comparison": true}}
+    ]},
+    {"id": "new-topic-own-product", "turns": [
+      {"question": "What are the new features in Documentum 26.4?",
+       "answer": "Documentum 26.4 adds a new REST search endpoint [1] and support for PostgreSQL 17 [2]."},
+      {"question": "How do I install InfoArchive?",
+       "expect": {"contains": [["InfoArchive"], ["install"]], "excludes": ["Documentum", "26.4"]}}
+    ]},
+    {"id": "unrelated-question", "turns": [
+      {"question": "How much RAM does the Content Server need?",
+       "answer": "For production, at least 16 GB of RAM per Content Server instance is recommended [1]."},
+      {"question": "What is the capital of France?",
+       "expect": {"contains": [["France"]], "excludes": ["Content Server", "RAM", "Content Management"], "rewritten": false}}
+    ]},
+    {"id": "complete-question-same-topic", "turns": [
+      {"question": "Which operating systems does Content Server support in 24.4?",
+       "answer": "Content Server 24.4 supports Windows Server 2019 and 2022 [1] and Red Hat Enterprise Linux 8 and 9 [2]."},
+      {"question": "Which database versions are no longer supported as of 24.4?",
+       "expect": {"contains": [["database"], ["24.4"], ["no longer supported", "not supported", "unsupported"]], "excludes": ["operating system"]}}
+    ]},
+    {"id": "narrowing", "turns": [
+      {"question": "Which operating systems does Content Server 24.4 support?",
+       "answer": "Content Server 24.4 runs on Windows Server 2019 and 2022 [1] and on some Linux distributions [2]."},
+      {"question": "Which Linux versions exactly?",
+       "expect": {"contains": [["Linux"], ["Content Server"], ["24.4"]], "rewritten": true}}
+    ]},
+    {"id": "how-to-setting", "turns": [
+      {"question": "How do I connect Content Server to OpenText Directory Services?",
+       "answer": "Open the administration pages, enter the OTDS server URL and the resource identifier, then restart Content Server [1]."},
+      {"question": "Where do I find that setting?",
+       "expect": {"contains": [["OTDS", "Directory Services"], ["setting", "configur", "URL", "resource"]], "rewritten": true}}
+    ]},
+    {"id": "three-turns", "turns": [
+      {"question": "How do I enable Records Management?",
+       "answer": "Install the Records Management module, then enable it on the administration page [1]."},
+      {"question": "What must be enabled before installing its reports?",
+       "expect": {"contains": [["Records Management"], ["report"]], "rewritten": true},
+       "answer": "The Records Management module and the reporting component must be enabled first [1]."},
+      {"question": "Which version added them?",
+       "expect": {"contains": [["Records Management"], ["report"]], "rewritten": true}}
+    ]},
+    {"id": "product-switch-in-question", "turns": [
+      {"question": "What is the default session timeout in Content Management 24.4?",
+       "answer": "The default session timeout is 30 minutes [1]."},
+      {"question": "Is it the same in Documentum?",
+       "expect": {"contains": [["Documentum"], ["timeout"]], "rewritten": true}}
+    ]},
+    {"id": "other-product-same-version", "turns": [
+      {"question": "What are the new features in Documentum 26.4?",
+       "answer": "Documentum 26.4 adds a new REST search endpoint [1]."},
+      {"question": "And in InfoArchive 26.4?",
+       "expect": {"contains": [["InfoArchive"], ["26.4"], ["new", "feature"]], "excludes": ["Documentum"], "rewritten": true}}
+    ]},
+    {"id": "topic-switch-then-back-reference", "turns": [
+      {"question": "What is deprecated in Content Management 24.4?",
+       "answer": "In 24.4 the Classic View and the old HTML editor are deprecated [1]."},
+      {"question": "How do I reserve an item in Smart View?",
+       "expect": {"contains": [["reserve"], ["Smart View"]], "excludes": ["deprecat", "24.4"]},
+       "answer": "Open the item's menu in Smart View and choose Reserve [1]."},
+      {"question": "Can I do that in Classic View too?",
+       "expect": {"contains": [["reserve"], ["Classic View"]], "excludes": ["deprecat"], "rewritten": true}}
+    ]},
+    {"id": "reference-two-turns-back", "turns": [
+      {"question": "What does the Workflow Agent do?",
+       "answer": "The Workflow Agent runs scheduled workflow steps in the background [1]."},
+      {"question": "How do I hide user names in the workflow audit logs?",
+       "answer": "Turn on the option to anonymise user names on the workflow administration page [1]."},
+      {"question": "Does the agent need its own server?",
+       "expect": {"contains": [["Workflow Agent"], ["server"]], "rewritten": true}}
+    ]},
+    {"id": "compare-with-older-version", "turns": [
+      {"question": "What is new in Content Management 24.4?",
+       "answer": "24.4 adds search facets [1] and a new document viewer [2]."},
+      {"question": "How does that compare with 22.4?",
+       "expect": {"contains": [["22.4"], ["24.4"]], "rewritten": true, "comparison": true}}
+    ]},
+    {"id": "different-from-older-version", "turns": [
+      {"question": "Which features are deprecated in Content Management 24.4?",
+       "answer": "In 24.4 the Classic View and the Partner Database are deprecated [1]."},
+      {"question": "What is different from 23.4?",
+       "expect": {"contains": [["23.4"], ["24.4"]], "rewritten": true, "comparison": true}}
+    ]},
+    {"id": "why", "turns": [
+      {"question": "Is Java 17 still supported in Content Management 24.4?",
+       "answer": "No: Java 17 is deprecated in 24.4; use Java 21 instead [1]."},
+      {"question": "Why?",
+       "expect": {"contains": [["Java 17"]], "rewritten": true}}
+    ]}
+  ]
+}

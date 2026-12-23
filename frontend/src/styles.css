@@ -1520,6 +1520,13 @@ textarea {
   margin-bottom: 10px;
 }
 
+/* What a rewritten follow-up was searched for: quiet, under the Answer heading, long questions wrap. */
+.searched-for {
+  margin: -2px 0 10px;
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
 .answer-heading {
   margin: 18px 0 6px;
   font-size: 15px;

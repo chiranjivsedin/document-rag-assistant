@@ -21,9 +21,11 @@ from rag.comparison.question import ComparisonQuery
 from rag.comparison.store import ChangeStore
 from rag.config import Settings
 from rag.database import indexed_files
+from rag.generation.conversation import ConversationTurn
 from rag.generation.llm import Answer, answer
 from rag.dms.tags import TagCategory, version_sort_key
 from rag.generation.prompts import NO_ANSWER
+from rag.generation.rewrite import Rewrite, condense
 from rag.ingestion.pipeline import IngestReport, ingest
 from rag.providers import (
     COMPARISON_MAX_RETRIES,
@@ -31,6 +33,7 @@ from rag.providers import (
     get_chat_model,
     get_embeddings,
     get_keyword_search,
+    get_rewrite_model,
     get_vector_store,
 )
 from rag.retrieval.search import DEFAULT_K, Hybrid, KeywordSearch, Preference, retrieve
@@ -53,6 +56,9 @@ class Services:
     # Claude for version comparison answers: a longer timeout and fewer retries than chat_model. None without
     # Claude (the items are then listed without a model) or when built only for ingesting.
     comparison_model: BaseChatModel | None = None
+    # Rewrites a follow-up question into a complete one (REWRITE_MODEL). None with FOLLOW_UPS off or when built only
+    # for ingesting: every question is then searched as asked.
+    rewrite_model: BaseChatModel | None = None
 
 
 def build_services(settings: Settings, with_chat_model: bool = True) -> Services:
@@ -64,8 +70,31 @@ def build_services(settings: Settings, with_chat_model: bool = True) -> Services
     if with_chat_model and settings.llm_provider == "anthropic":
         comparison_model = get_chat_model(settings, timeout_seconds=COMPARISON_TIMEOUT_SECONDS,
                                           max_retries=COMPARISON_MAX_RETRIES)
+    rewrite_model = None
+    if with_chat_model and settings.follow_ups:
+        same = settings.llm_provider == "ollama" and settings.rewrite_model == settings.llm_model
+        rewrite_model = chat_model if same else get_rewrite_model(settings)
     return Services(settings=settings, store=store, chat_model=chat_model,
-                    keyword_search=get_keyword_search(settings), comparison_model=comparison_model)
+                    keyword_search=get_keyword_search(settings), comparison_model=comparison_model,
+                    rewrite_model=rewrite_model)
+
+
+def standalone_question(services: Services, question: str, history: Sequence[ConversationTurn],
+                        products: Iterable[str] = ()) -> Rewrite:
+    """The question to search and answer with: a follow-up rewritten into a complete question from the conversation
+    (rag.generation.rewrite), or the question as asked (a first question, FOLLOW_UPS off, or a rewrite that failed
+    its checks). `products`: the master list's product codes and labels (product_names())."""
+    if not history or services.rewrite_model is None or not services.settings.follow_ups:
+        return Rewrite(question, False)
+    return condense(question, history, services.rewrite_model, products)
+
+
+def product_names(categories: Iterable[TagCategory]) -> list[str]:
+    """Every product code and label of the master list (retired ones too: old conversations may name them)."""
+    for category in categories:
+        if category.key == "product":
+            return [name for value in category.values for name in (value.code, value.label)]
+    return []
 
 
 def run_ingest(services: Services, documents_dir: Path) -> IngestReport:
@@ -83,11 +112,12 @@ def ask(
     product: str | None = None,
     doc_type: str | None = None,
     sources: Set[str] | None = None,
+    history: Sequence[ConversationTurn] = (),
 ) -> Answer:
     """Retrieve passages and answer from them; `sources` is empty when the model found no answer, `retrieved` always
     holds every passage the model was given. With `sources` (from tag_sources()), only those documents are searched;
     an empty set means no document has the chosen tags, so the answer is the fixed "I don't know" reply, without
-    searching or calling the model."""
+    searching or calling the model. `history`: the conversation's earlier turns (oldest first), for follow-ups."""
     if services.chat_model is None:
         raise ValueError("ask() needs services built with a chat model")
     if sources is not None and not sources:

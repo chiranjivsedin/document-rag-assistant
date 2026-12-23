@@ -50,6 +50,7 @@ from rag.comparison.store import ChangeStore
 from rag.config import Settings, get_settings
 from rag.dms.library import DocumentLibrary, build_library
 from rag.dms.tags import TagNotFound, TagRepository
+from rag.generation.conversation import ConversationTurn
 from rag.generation.llm import Answer
 from rag.generation.prompts import NO_ANSWER
 from rag.health import check_services
@@ -62,8 +63,10 @@ from rag.service import (
     build_services,
     compare,
     known_versions,
+    product_names,
     release_note_versions,
     run_ingest,
+    standalone_question,
     tag_sources,
 )
 
@@ -168,6 +171,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         the release notes' extracted changes instead, honouring only the product filter."""
         started = time.monotonic()
         comparison: dict | None = None  # for the log: the range, then also what the comparison covered
+        history = history_of(request)
+        rewritten: str | None = None  # a follow-up rewritten into a complete question; None = searched as asked
 
         def elapsed_ms() -> int:
             return round((time.monotonic() - started) * 1000)
@@ -180,6 +185,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                     doc_type=request.doc_type, tags=request.tags, k=request.k,
                     model=settings.llm_model, outcome=outcome, status=status, elapsed_ms=elapsed,
                     answer=answer, passages=passages or [], error=error, comparison=comparison,
+                    standalone_question=rewritten, history_turns=len(history),
                 ))
 
         problems = check_services(settings, need_chat_model=True)
@@ -190,9 +196,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         started = time.monotonic()  # elapsed_ms covers answering, as before, not the service checks
         info: ComparisonInfo | None = None
         try:
+            question = request.question
+            if history and settings.follow_ups:
+                rewrite = standalone_question(get_services(), question, history, follow_up_products())
+                if rewrite.rewritten:
+                    question = rewritten = rewrite.question
             # Only a question shaped like a comparison needs the master Version list.
-            versions = known_versions(get_tags()) if looks_like_comparison(request.question) else []
-            query = parse_comparison(request.question, versions)
+            versions = known_versions(get_tags()) if looks_like_comparison(question) else []
+            query = parse_comparison(question, versions)
             if query is not None:
                 comparison = {"from": query.low, "to": query.high}
                 result, coverage = compare_versions(query, request.product or DEFAULT_COMPARISON_PRODUCT, versions)
@@ -204,8 +215,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             else:
                 chosen = any(code for codes in (request.tags or {}).values() for code in codes)
                 sources = tag_sources(get_tags(), request.tags) if chosen else None
-                result = ask(get_services(), request.question, k=request.k, version=request.version,
-                             product=request.product, doc_type=request.doc_type, sources=sources)
+                result = ask(get_services(), question, k=request.k, version=request.version,
+                             product=request.product, doc_type=request.doc_type, sources=sources,
+                             history=history)
         except TagNotFound as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
         except Exception as error:
@@ -232,7 +244,17 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             model_used=result.model_used,
             elapsed_ms=elapsed,
             comparison=info,
+            standalone_question=rewritten,
         )
+
+    def follow_up_products() -> list[str]:
+        """The master list's product names, for checking a rewritten follow-up; none when the lists can't be read
+        (the rewrite then goes unchecked for products only, rather than the question failing)."""
+        try:
+            return product_names(get_tags().categories())
+        except Exception as error:
+            logger.warning("Product list unavailable for checking a follow-up (%s)", type(error).__name__)
+            return []
 
     def compare_versions(query: ComparisonQuery, product: str, versions: list[str]) -> tuple[Answer, Coverage]:
         """A comparison from the extracted changes. Which releases have a release note, and which notes changed
@@ -383,6 +405,11 @@ def failure_message(error: Exception) -> str:
     """A client-safe reason for a failed ingestion run."""
     failure = backend_failure(error)
     return failure[1] if failure else INGEST_FAILED
+
+
+def history_of(request: ChatRequest) -> list[ConversationTurn]:
+    """The conversation's earlier turns sent with a question (none for a first question)."""
+    return [ConversationTurn(question=turn.question, answer=turn.answer) for turn in request.history or []]
 
 
 def _source(number: int, doc: Document) -> ChatSource:

@@ -153,6 +153,13 @@ function versionHint(response: ChatResponse): string | null {
   return `No version selected: these passages come from ${list}. Choose a version for exact facts.`;
 }
 
+/** A follow-up the server rewrote into a complete question: what it searched for, so a wrong rewrite is visible and
+ * the person can ask again in full. Plain text (React escapes it). */
+function SearchedFor({ question }: { question?: string | null }) {
+  if (!question) return null;
+  return <p className="hint searched-for">Searched for: “{question}”</p>;
+}
+
 function Answer({ turnId, response, versionChosen }: { turnId: number; response: ChatResponse; versionChosen: boolean }) {
   const [selected, setSelected] = useState<number | null>(null);
   const [revealRequest, setRevealRequest] = useState(0); // counts selections, so each one scrolls and focuses
@@ -187,6 +194,7 @@ function Answer({ turnId, response, versionChosen }: { turnId: number; response:
           <InfoIcon />
           <p className="answer-title">No answer found in the documents.</p>
         </div>
+        <SearchedFor question={response.standalone_question} />
         <p>{response.answer}</p>
         <p className="hint">
           Try different wording, remove the product or version filter, or check that the documents for that version
@@ -262,6 +270,7 @@ function Answer({ turnId, response, versionChosen }: { turnId: number; response:
             Answer
           </h3>
         </div>
+        <SearchedFor question={response.standalone_question} />
         {response.comparison && (
           <p className="hint answer-scope">
             Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}

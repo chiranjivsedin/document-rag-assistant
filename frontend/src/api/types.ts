@@ -62,7 +62,19 @@ export interface ChatRequest {
   doc_type?: string;
   tags?: Record<string, string[]>; // extra category key -> codes: every category must match, any of its codes
   k?: number; // passages to retrieve, 1–20 (server default DEFAULT_TOP_K)
+  history?: HistoryTurn[]; // the open chat's last answered turns, oldest first (MAX_HISTORY_TURNS at most)
 }
+
+/** An earlier question of the same chat and the answer it got: how the server understands a follow-up. */
+export interface HistoryTurn {
+  question: string;
+  answer: string; // cut to MAX_HISTORY_ANSWER characters
+}
+
+// The same limits as ChatRequest.history in src/rag/api/schemas.py (4 turns; answers up to 4,000 characters there,
+// so 2,000 here leaves room and is plenty to tell what "it" or "that version" refers to).
+export const MAX_HISTORY_TURNS = 4;
+export const MAX_HISTORY_ANSWER = 2000;
 
 export interface ChatSource {
   number: number; // matches the [n] citations in the answer
@@ -91,6 +103,8 @@ export interface ChatResponse {
   model_used?: boolean; // false when no model wrote the answer (a comparison listed from its prepared changes)
   elapsed_ms: number;
   comparison?: ComparisonScope | null; // set when the question was answered as a version comparison
+  // Set when a follow-up (sent with history) was rewritten into a complete question: what was searched and answered.
+  standalone_question?: string | null;
 }
 
 // The document library (src/rag/api/documents.py, src/rag/dms/).

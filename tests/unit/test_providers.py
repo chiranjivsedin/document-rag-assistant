@@ -222,3 +222,24 @@ def test_an_existing_table_with_another_vector_size_is_refused_before_anything_c
     with pytest.raises(ValueError, match="VECTOR_TABLE chunks holds 768-dimension vectors, but the embedding model "
                                          "gives 1024"):
         check_vector_size(768, 1024, "chunks")
+
+
+def test_the_rewrite_model_is_claude_haiku_at_low_effort_with_a_short_timeout():
+    from rag.claude import ClaudeChatModel
+    from rag.providers import REWRITE_TIMEOUT_SECONDS, get_rewrite_model
+
+    settings = get_settings({"LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-test", "CLAUDE_EFFORT": "high"})
+    rewrite = get_rewrite_model(settings)
+    assert isinstance(rewrite, ClaudeChatModel)
+    assert (rewrite.model, rewrite.effort) == ("claude-haiku-5-5", "low")  # not CLAUDE_EFFORT: a small task
+    assert (rewrite.client.timeout, rewrite.client.max_retries) == (REWRITE_TIMEOUT_SECONDS, 1)
+    assert REWRITE_TIMEOUT_SECONDS <= 30  # a person waits for it before the search even starts
+    assert get_chat_model(settings).model == "claude-opus-5-5"  # answers unchanged
+
+
+def test_the_rewrite_model_with_ollama_is_the_local_model():
+    from rag.providers import get_rewrite_model
+
+    rewrite = get_rewrite_model(get_settings({"LLM_MODEL": "llama3.2:3b"}))
+    assert isinstance(rewrite, ChatOllama)
+    assert (rewrite.model, rewrite.temperature) == ("llama3.2:3b", 0)

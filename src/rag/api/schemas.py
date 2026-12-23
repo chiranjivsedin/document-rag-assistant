@@ -6,11 +6,13 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from rag.generation.conversation import MAX_TURNS
 from rag.retrieval.search import DEFAULT_K
 
 # Optional filter: surrounding spaces trimmed; an empty value means "no filter", as in retrieve().
 Filter = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
 TagKey = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
+Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
 class ErrorResponse(BaseModel):
@@ -25,10 +27,19 @@ class HealthResponse(BaseModel):
     problems: list[str] | None = None  # one plain-English line per problem; empty when status is "ok"
 
 
+class HistoryTurn(BaseModel):
+    """An earlier question of the same conversation and the answer it got (the web app cuts long answers)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: Question
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")  # a misspelt filter is an error, not silently ignored
 
-    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    question: Question
     product: Filter | None = None
     version: Filter | None = None
     doc_type: Filter | None = None
@@ -37,6 +48,10 @@ class ChatRequest(BaseModel):
         description="Extra tags: category key -> codes. Only documents having, for every category given, one of its "
                     "codes are searched; an empty list means no filter for that category")
     k: int = Field(default=DEFAULT_K, ge=1, le=20, description="Number of passages to retrieve")
+    history: list[HistoryTurn] | None = Field(
+        default=None, max_length=MAX_TURNS,
+        description="The conversation's most recent earlier turns, oldest first, used only to understand what a "
+                    "follow-up question refers to")
 
 
 class ChatSource(BaseModel):
@@ -77,6 +92,9 @@ class ChatResponse(BaseModel):
     comparison: ComparisonInfo | None = Field(
         default=None, description="Set when the question compared two versions (answered from the release notes' "
                                   "extracted changes; the version and document type filters don't apply)")
+    standalone_question: str | None = Field(
+        default=None, description="Set when a follow-up question (sent with history) was rewritten into a complete "
+                                  "question: what was searched and answered. None = the question as asked")
 
 
 class IngestReportBody(BaseModel):

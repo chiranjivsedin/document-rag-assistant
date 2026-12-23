@@ -56,6 +56,28 @@ def get_chat_model(settings: Settings, timeout_seconds: float | None = None,
     raise ValueError(f"Unsupported LLM provider: {settings.llm_provider!r}")
 
 
+def get_rewrite_model(settings: Settings) -> BaseChatModel:
+    """The model that rewrites a follow-up question into a complete one (REWRITE_MODEL). With Claude: low effort, a
+    short timeout and one retry, since the person waits for it before the search starts, and a failure only means
+    the question is searched as asked. With Ollama: like the chat model."""
+    if settings.llm_provider == "anthropic":
+        import anthropic
+
+        from rag.claude import ClaudeChatModel
+
+        client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=REWRITE_TIMEOUT_SECONDS,
+                                     max_retries=1)
+        return ClaudeChatModel(model=settings.rewrite_model, effort="low", client=client)
+    if settings.llm_provider == "ollama":
+        from langchain_ollama import ChatOllama
+
+        return ChatOllama(model=settings.rewrite_model, base_url=settings.ollama_base_url, temperature=0,
+                          keep_alive=_keep_alive_seconds(settings))
+    raise ValueError(f"Unsupported LLM provider: {settings.llm_provider!r}")
+
+
+# Rewriting a question takes a second or two; past this the question is searched as asked.
+REWRITE_TIMEOUT_SECONDS = 20
 # An answer normally takes seconds; this only stops a stuck call from holding a request for the SDK's 10 minutes.
 CLAUDE_TIMEOUT_SECONDS = 120
 CLAUDE_MAX_RETRIES = 2  # the SDK's default

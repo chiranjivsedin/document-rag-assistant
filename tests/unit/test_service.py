@@ -45,8 +45,25 @@ def test_build_services_wires_store_and_chat_model(monkeypatch):
     monkeypatch.setattr(service, "get_chat_model", lambda settings: "chat model")
     monkeypatch.setattr(service, "get_keyword_search", lambda settings: "keyword search")
     built = build_services(SETTINGS)
+    # With Ollama, follow-ups are rewritten by the answering model itself: no second model to load.
     assert built == Services(settings=SETTINGS, store="store(embeddings)", chat_model="chat model",
-                             keyword_search="keyword search")
+                             keyword_search="keyword search", rewrite_model="chat model")
+
+
+def test_build_services_builds_a_rewrite_model_only_when_it_differs_or_with_follow_ups_on(monkeypatch):
+    from dataclasses import replace
+
+    monkeypatch.setattr(service, "get_embeddings", lambda settings: "embeddings")
+    monkeypatch.setattr(service, "get_vector_store", lambda settings, embeddings: "store")
+    monkeypatch.setattr(service, "get_keyword_search", lambda settings: None)
+    monkeypatch.setattr(service, "get_chat_model", lambda settings, **options: "chat model")
+    monkeypatch.setattr(service, "get_rewrite_model", lambda settings: f"rewrite {settings.rewrite_model}")
+    claude = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag",
+                           "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "k"})
+    assert build_services(claude).rewrite_model == "rewrite claude-haiku-5-5"
+    assert build_services(replace(SETTINGS, rewrite_model="llama3.2:1b")).rewrite_model == "rewrite llama3.2:1b"
+    assert build_services(replace(claude, follow_ups=False)).rewrite_model is None
+    assert build_services(claude, with_chat_model=False).rewrite_model is None
 
 
 def test_build_services_for_ingest_skips_the_chat_model(monkeypatch):

@@ -14,6 +14,8 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from rag.api import app as api
 from rag.config import get_settings
+from rag.generation.conversation import ConversationTurn
+from rag.generation.llm import Answer
 from rag.generation.prompts import NO_ANSWER
 from rag.ingestion.loaders import DocumentsFolderUnreadable
 from rag.ingestion.pipeline import IngestReport
@@ -269,6 +271,161 @@ def test_chat_accepts_the_limits(checks):
     client, _ = make_client()
     assert client.post("/chat", json={"question": "x" * 2000, "k": 20}).status_code == 200
     assert client.post("/chat", json={"question": "Q?", "k": 1}).status_code == 200
+
+
+# --- POST /chat: conversation history (follow-up questions) -------------------------------------
+
+TURN = {"question": "What is deprecated in 24.4?", "answer": "Classic Desktop is deprecated [1]."}
+
+
+@pytest.mark.parametrize("history", [
+    [TURN] * 5,                                           # more than the last 4 turns
+    [{"question": "", "answer": "A."}],                    # empty question
+    [{"question": "Q?", "answer": "   "}],                # empty answer
+    [{"question": "x" * 2001, "answer": "A."}],            # question over the question limit
+    [{"question": "Q?", "answer": "x" * 4001}],            # answer over 4,000 characters
+    [{"question": "Q?"}],                                 # answer missing
+    [{**TURN, "sources": []}],                            # a field we don't take
+    "What is deprecated?",                                # not a list of turns
+])
+def test_chat_rejects_invalid_history(client, checks, history):
+    response = client.post("/chat", json={"question": "And in 23.4?", "history": history})
+    assert response.status_code == 422
+    assert checks.calls == []
+
+
+def test_chat_accepts_history_at_its_limits(checks):
+    client, _ = make_client()
+    turn = {"question": "x" * 2000, "answer": "y" * 4000}
+    assert client.post("/chat", json={"question": "And in 23.4?", "history": [turn] * 4}).status_code == 200
+    assert client.post("/chat", json={"question": "Q?", "history": []}).status_code == 200
+    assert client.post("/chat", json={"question": "Q?", "history": None}).status_code == 200
+
+
+def test_chat_passes_the_history_on(checks, monkeypatch):
+    seen = {}
+
+    def fake_ask(services, question, **kwargs):
+        seen.update(kwargs, question=question)
+        return Answer(text="Classic Desktop is deprecated [1].", sources=[PASSAGES[0][0]], retrieved=[PASSAGES[0][0]])
+
+    monkeypatch.setattr(api, "ask", fake_ask)
+    client, _ = make_client()
+    assert client.post("/chat", json={"question": "And in 23.4?", "history": [TURN]}).status_code == 200
+    assert seen["question"] == "And in 23.4?"
+    assert seen["history"] == [ConversationTurn(question=TURN["question"], answer=TURN["answer"])]
+    assert client.post("/chat", json={"question": "Q?"}).status_code == 200
+    assert seen["history"] == []  # no history: as before
+
+
+# --- POST /chat: follow-up questions are rewritten into complete ones ----------------------------
+
+class RewriteModel(FakeListChatModel):
+    """The rewrite model: answers with its responses in turn and records each prompt; `error` makes it fail."""
+
+    prompts: list = []
+    error: Exception | None = None
+
+    def _call(self, messages, stop=None, run_manager=None, **kwargs):
+        self.prompts.append(messages)
+        if self.error is not None:
+            raise self.error
+        return super()._call(messages, stop, run_manager, **kwargs)
+
+
+def rewriter(*replies, error=None):
+    return RewriteModel(responses=list(replies) or ["unused"], prompts=[], error=error)
+
+
+def follow_up_client(rewrite, fake_tags=None, settings=SETTINGS, reply="Classic Desktop is deprecated [1]."):
+    store = FakeStore(list(PASSAGES))
+    services = Services(settings=settings, store=store, chat_model=FakeListChatModel(responses=[reply]),
+                        rewrite_model=rewrite)
+    app = api.create_app(settings, services=services, tags=fake_tags)
+    return TestClient(app, raise_server_exceptions=False), store
+
+
+DEPRECATED_244 = {"question": "What is deprecated in Content Management 24.4?",
+                  "answer": "Classic Desktop is deprecated in 24.4 [1]."}
+
+
+def test_a_follow_up_is_searched_as_the_complete_question(checks, fake_tags):
+    rewrite = rewriter("What is deprecated in Content Management 23.4?")
+    client, store = follow_up_client(rewrite, fake_tags)
+    response = client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
+    assert response.status_code == 200
+    assert response.json()["standalone_question"] == "What is deprecated in Content Management 23.4?"
+    assert [search["query"] for search in store.searches] == ["What is deprecated in Content Management 23.4?"]
+    assert len(rewrite.prompts) == 1
+
+
+def test_a_first_question_is_not_rewritten(checks, fake_tags):
+    rewrite = rewriter("should not be used")
+    client, store = follow_up_client(rewrite, fake_tags)
+    response = client.post("/chat", json={"question": "What is deprecated?"})
+    assert response.json()["standalone_question"] is None
+    assert store.searches[0]["query"] == "What is deprecated?"
+    assert rewrite.prompts == []
+
+
+def test_a_failed_rewrite_still_answers_the_question_as_asked(checks, fake_tags):
+    client, store = follow_up_client(rewriter(error=TimeoutError("slow")), fake_tags)
+    response = client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
+    assert response.status_code == 200
+    assert response.json()["standalone_question"] is None
+    assert store.searches[0]["query"] == "And in 23.4?"
+
+
+def test_the_filters_chosen_still_apply_to_a_rewritten_question(checks, fake_tags):
+    client, store = follow_up_client(rewriter("What is deprecated in Content Management 23.4?"), fake_tags)
+    client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244], "version": "24.4",
+                               "product": "content-management"})
+    assert store.searches[0]["filter"] == {"version": "24.4", "product": "content-management"}
+
+
+def test_a_product_from_the_master_list_that_appears_from_nowhere_is_refused(checks, fake_tags):
+    # Documentum is in the master Product list, but in neither the question nor the conversation.
+    fake_tags.add_value("product", "documentum", "Documentum")
+    client, store = follow_up_client(rewriter("What is deprecated in Documentum 23.4?"), fake_tags)
+    response = client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
+    assert response.json()["standalone_question"] is None
+    assert store.searches[0]["query"] == "And in 23.4?"
+
+
+def test_the_rewrite_works_when_the_tag_lists_cant_be_read(checks, monkeypatch):
+    def unavailable(settings):
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(api, "build_tags", unavailable)
+    client, store = follow_up_client(rewriter("What is deprecated in Content Management 23.4?"))
+    response = client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
+    assert response.status_code == 200
+    assert store.searches[0]["query"] == "What is deprecated in Content Management 23.4?"
+
+
+def test_follow_ups_off_means_no_rewrite(checks, fake_tags):
+    from dataclasses import replace
+
+    rewrite = rewriter("What is deprecated in Content Management 23.4?")
+    client, store = follow_up_client(rewrite, fake_tags, settings=replace(SETTINGS, follow_ups=False))
+    response = client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
+    assert response.json()["standalone_question"] is None
+    assert rewrite.prompts == []
+
+
+def test_the_question_log_keeps_the_question_as_asked_and_its_rewrite(tmp_path, checks, fake_tags):
+    from dataclasses import replace
+
+    log = tmp_path / "questions.jsonl"
+    settings = replace(SETTINGS, question_log=str(log))
+    client, _ = follow_up_client(rewriter("What is deprecated in Content Management 23.4?"), fake_tags,
+                                 settings=settings)
+    client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
+    client.post("/chat", json={"question": "What is new?"})
+    follow_up, first = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert (follow_up["question"], follow_up["standalone_question"], follow_up["history_turns"]) == (
+        "And in 23.4?", "What is deprecated in Content Management 23.4?", 1)
+    assert (first["standalone_question"], first["history_turns"]) == (None, 0)
 
 
 # --- POST /chat: errors ------------------------------------------------------------------------
@@ -774,7 +931,7 @@ class NoModel(FakeListChatModel):
 
 
 def comparison_client(tmp_path, fake_tags, fake_repository, fake_index, change_store, notes=("23.4", "24.1", "24.4"),
-                      hashes=None, settings=SETTINGS, reply=None):
+                      hashes=None, settings=SETTINGS, reply=None, rewrite=None):
     """Release notes for `notes` in the library, with file hash "a" * 64 unless `hashes` (version -> hash) says
     otherwise. The chat model fails if called, unless a `reply` is given."""
     from rag.dms.library import DocumentLibrary
@@ -788,7 +945,7 @@ def comparison_client(tmp_path, fake_tags, fake_repository, fake_index, change_s
     library = DocumentLibrary(DocumentStorage(tmp_path, max_bytes=1024), fake_repository, fake_index.access())
     store = FakeStore(list(PASSAGES))
     model = FakeListChatModel(responses=[reply]) if reply else NoModel(responses=["x"])
-    services = Services(settings=settings, store=store, chat_model=model)
+    services = Services(settings=settings, store=store, chat_model=model, rewrite_model=rewrite)
     app = api.create_app(settings, services=services, library=library, tags=fake_tags, change_store=change_store)
     return TestClient(app, raise_server_exceptions=False), store
 
@@ -815,6 +972,17 @@ def test_chat_comparison_returns_comparison_and_cited_sources(checks, tmp_path, 
     assert body["model_used"] is False  # with Ollama the changes are listed, not written by the model
     assert store.searches == []  # no passage search
     assert ("changes", CM) in changes.asked  # product filter not given: content-management
+
+
+def test_a_follow_up_to_a_comparison_can_be_a_comparison(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, FakeChangeStore(ROWS),
+                                      rewrite=rewriter("What changed between 22.4 and 24.4?"))
+    history = [{"question": "What changed between 23.4 and 24.4?", "answer": "Covers 3 releases ..."}]
+    response = client.post("/chat", json={"question": "And since 22.4?", "history": history})
+    body = response.json()
+    assert body["standalone_question"] == "What changed between 22.4 and 24.4?"
+    assert (body["comparison"]["from"], body["comparison"]["to"]) == ("22.4", "24.4")
+    assert store.searches == []
 
 
 def test_chat_comparison_ignores_version_filter(checks, tmp_path, fake_tags, fake_repository, fake_index):

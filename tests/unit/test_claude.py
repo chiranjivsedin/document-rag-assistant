@@ -78,6 +78,13 @@ def test_sends_system_and_conversation_and_returns_only_the_text():
     assert not {"temperature", "top_p", "top_k", "thinking"} & set(call)
 
 
+def test_the_answer_carries_the_tokens_it_used():
+    # So a caller (e.g. scripts/score_follow_ups.py) can report what a run actually cost.
+    client = FakeClient(reply(block("text", text="What is deprecated in 23.4?"), usage=(612, 48)))
+    result = model(client, name="claude-haiku-5-5", effort="low").invoke([HumanMessage("And in 23.4?")])
+    assert result.usage_metadata == {"input_tokens": 612, "output_tokens": 48, "total_tokens": 660}
+
+
 def test_models_with_a_server_side_fallback_ask_for_it():
     client = FakeClient(reply(block("text", text="ok")), reply(block("text", text="ok")))
     model(client, "claude-opus-5-5").invoke([HumanMessage("q")])

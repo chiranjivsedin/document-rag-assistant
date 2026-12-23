@@ -75,7 +75,10 @@ class ClaudeChatModel(BaseChatModel):
             request["stop_sequences"] = stop
         response = _create(self.client, self.model, request)
         text = "".join(block.text for block in response.content if block.type == "text")
-        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text))])
+        input_tokens, output_tokens = _usage(response)  # billed tokens, thinking included in output
+        usage = {"input_tokens": input_tokens, "output_tokens": output_tokens,
+                 "total_tokens": input_tokens + output_tokens}
+        return ChatResult(generations=[ChatGeneration(message=AIMessage(content=text, usage_metadata=usage))])
 
 
 class ClaudeJsonExtractor:
