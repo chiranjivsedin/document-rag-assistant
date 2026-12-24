@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
-import { HealthAlert, HealthStatus, useHealth } from "./components/Health";
+import { HealthAlert, useHealth } from "./components/Health";
 import {
   ChatIcon,
   CloseIcon,
@@ -101,6 +101,31 @@ function AuthGate() {
   return <AppShell key={state.user.username} user={state.user} />;
 }
 
+/** One group of sidebar tabs. The administrators' tabs are a group of their own, under "Manage". */
+function NavTabs({ label, tabs, current }: { label: string; tabs: Tab[]; current: TabId }) {
+  return (
+    <nav className="nav" role="tablist" aria-label={label} aria-orientation="vertical">
+      {tabs.map((t) => {
+        const Icon = ICONS[t.id];
+        return (
+          <a
+            key={t.id}
+            href={`#${t.id}`}
+            role="tab"
+            id={`tab-${t.id}`}
+            aria-selected={t.id === current}
+            aria-controls={`panel-${t.id}`}
+            className={t.id === current ? "nav-item nav-current" : "nav-item"}
+          >
+            <Icon />
+            <span>{t.label}</span>
+          </a>
+        );
+      })}
+    </nav>
+  );
+}
+
 function AppShell({ user }: { user: CurrentUser }) {
   const [changingPassword, setChangingPassword] = useState(false);
   const isAdmin = user.role === "admin";
@@ -197,25 +222,13 @@ function AppShell({ user }: { user: CurrentUser }) {
           New chat
         </button>
 
-        <nav className="nav" role="tablist" aria-label="Sections" aria-orientation="vertical">
-          {tabs.map((t) => {
-            const Icon = ICONS[t.id];
-            return (
-              <a
-                key={t.id}
-                href={`#${t.id}`}
-                role="tab"
-                id={`tab-${t.id}`}
-                aria-selected={t.id === current}
-                aria-controls={`panel-${t.id}`}
-                className={t.id === current ? "nav-item nav-current" : "nav-item"}
-              >
-                <Icon />
-                <span>{t.label}</span>
-              </a>
-            );
-          })}
-        </nav>
+        <NavTabs label="Sections" tabs={tabs.filter((t) => !t.adminOnly)} current={current} />
+        {isAdmin && (
+          <div className="nav-group">
+            <h2 className="sidebar-heading">Manage</h2>
+            <NavTabs label="Manage" tabs={tabs.filter((t) => t.adminOnly)} current={current} />
+          </div>
+        )}
 
         {history.length > 0 && (
           <div className="recent">
@@ -235,11 +248,6 @@ function AppShell({ user }: { user: CurrentUser }) {
           </div>
         )}
 
-        {isAdmin && (
-          <div className="sidebar-foot">
-            <HealthStatus state={health.state} onRecheck={health.recheck} />
-          </div>
-        )}
       </aside>
 
       <div className="backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
@@ -270,7 +278,7 @@ function AppShell({ user }: { user: CurrentUser }) {
         </header>
 
         <div className="content">
-          <HealthAlert state={health.state} onRecheck={health.recheck} showDetails={isAdmin} />
+          <HealthAlert health={health} showDetails={isAdmin} />
           {tabs.map((t) => (
             <section
               key={t.id}

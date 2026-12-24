@@ -349,6 +349,7 @@ textarea {
 }
 
 .new-chat {
+  flex: none; /* a long session list must not squash it */
   width: 100%;
   margin-bottom: 12px;
 }
@@ -357,6 +358,11 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.nav-group {
+  flex: none;
+  margin-top: 16px;
 }
 
 .nav-item {
@@ -391,8 +397,8 @@ textarea {
   color: var(--accent);
 }
 
-/* The session list takes the space left above the status card and scrolls inside it. Without its own overflow,
-   a long list ran on behind the status card and nothing scrolled. The minimum keeps a few questions in view; on a
+/* The session list takes the space left in the sidebar and scrolls inside it. Without its own overflow,
+   a long list ran past the bottom and nothing scrolled. The minimum keeps a few questions in view; on a
    very short window the whole sidebar scrolls instead. */
 .recent {
   margin-top: 18px;
@@ -439,71 +445,6 @@ textarea {
 .recent-item:hover {
   background: var(--surface-3);
   color: var(--text);
-}
-
-.sidebar-foot {
-  margin-top: auto;
-  padding-top: 12px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr); /* the status line truncates instead of widening the column */
-  gap: 10px;
-}
-
-.status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 6px 8px 12px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-}
-
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: var(--text-3);
-}
-
-.status-ok .status-dot {
-  background: var(--ok);
-  box-shadow: 0 0 0 3px var(--ok-soft);
-}
-
-.status-unavailable .status-dot {
-  background: var(--warn);
-  box-shadow: 0 0 0 3px var(--warn-soft);
-}
-
-.status-error .status-dot {
-  background: var(--bad);
-  box-shadow: 0 0 0 3px var(--bad-soft);
-}
-
-.status-checking .status-dot {
-  animation: pulse 1.2s ease-in-out infinite;
-}
-
-.status-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-
-.status-label {
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.status-detail {
-  font-size: 11.5px;
-  color: var(--text-3);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .theme-switch {
@@ -2106,12 +2047,6 @@ textarea {
   }
 }
 
-@keyframes pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-
 @keyframes bounce {
   0%,
   80%,
@@ -3039,7 +2974,7 @@ textarea {
   color: var(--text-3);
 }
 
-/* Phones: no room for the model beside the title and the account menu; the sidebar's status names it. */
+/* Phones: no room for the model beside the title and the account menu. */
 @media (max-width: 480px) {
   .model-chip {
     display: none;

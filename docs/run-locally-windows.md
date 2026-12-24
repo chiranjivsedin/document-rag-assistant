@@ -187,7 +187,7 @@ npm run dev
 - `npm install` downloads the web app's libraries into `frontend\node_modules`. It is needed once, and again after the app's dependencies change.
 - `npm run dev` starts the development server. Open **http://localhost:5173** in a browser and sign in with the account from step 8. It forwards the app's requests to the API at `127.0.0.1:8000`, so no extra setup is needed.
 - **Chat:** type a question, optionally choose a product, version and number of passages (and, under **Tags**, a document type and extra tags), and press Enter. Click a `[n]` citation or a source card to read the full passage it came from.
-- **Sidebar:** New chat, this session's questions (click one to jump back to it), a service-status card with a re-check button, and a System / Light / Dark theme switch. When a service is down, Chat also shows a notice saying which one and why.
+- **Sidebar:** New chat, this session's questions (click one to jump back to it) and, for administrators, a Manage group (Tags, Ingestion, Users). Your name at the top right opens the account menu: theme, Change password and Sign out. When a service is down, a notice above the page says answers are unavailable; administrators can open its details to see which service and why.
 - **Documents:** the document library.
   - **Upload** a file with its product, version and document type, picked from the tag lists (nothing is typed), plus any extra tags. Mistakes are shown on the form before anything is sent.
   - The list shows every document, including files copied into the folder by hand, with its status: *Pending*, *Processing*, *Indexed* (with its number of passages) or *Failed* (with the reason). While a document is waiting, the list checks again every few seconds.

@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -64,8 +64,7 @@ describe("App shell", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Chat");
     expect(screen.getByRole("tabpanel").textContent).toContain("What would you like to know?");
     expect(screen.getByRole("form", { name: "Ask a question" })).toBeTruthy();
-    expect(await screen.findByText("All services running")).toBeTruthy(); // status in the sidebar
-    expect(screen.getByTitle("Chat model answering your questions").textContent).toBe("gemma3:4b");
+    expect((await screen.findByTitle("Chat model answering your questions")).textContent).toBe("gemma3:4b");
   });
 
   it("switches tabs through the URL hash", async () => {
@@ -113,7 +112,6 @@ describe("App shell", () => {
     const alert = await screen.findByRole("alert");
     await userEvent.click(within(alert).getByRole("button", { name: "Show details" }));
     expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual(down.problems);
-    expect(screen.getByText("Services unavailable")).toBeTruthy(); // sidebar status
     expect(screen.queryByTitle("Chat model answering your questions")).toBeNull();
   });
 });
@@ -137,7 +135,7 @@ describe("App: a service stops while the app is open", () => {
   it("a failed question brings up the notice, and the next answer clears it", async () => {
     const state = outage(ME);
     await renderApp();
-    await screen.findByText("All services running");
+    await screen.findByTitle("Chat model answering your questions"); // the first check said all is well
     const user = userEvent.setup();
     state.down = true;
     await user.type(screen.getByLabelText("Question"), "Q?");
@@ -148,11 +146,10 @@ describe("App: a service stops while the app is open", () => {
 
     state.down = false;
     await askQuestion(user, "Again?");
-    expect(await screen.findByText("All services running")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Show details" })).toBeNull());
   });
 
-  it("an ordinary user never sees the technical reason or the service status", async () => {
+  it("an ordinary user never sees the technical reason", async () => {
     const state = outage(READER);
     await renderApp();
     const user = userEvent.setup();
@@ -160,7 +157,7 @@ describe("App: a service stops while the app is open", () => {
     await user.type(screen.getByLabelText("Question"), "Q?");
     await user.click(screen.getByRole("button", { name: "Ask" }));
     expect(await screen.findByText(/tell your administrator/)).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/ollama|127\.0\.0\.1|Services unavailable/i);
+    expect(document.body.textContent).not.toMatch(/ollama|127\.0\.0\.1/i);
   });
 });
 
@@ -261,6 +258,7 @@ describe("App: roles", () => {
     vi.stubGlobal("fetch", signedIn(answer, READER));
     await renderApp();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat", "Release notes", "Documents"]);
+    expect(screen.queryByRole("heading", { name: "Manage" })).toBeNull();
     expect(tabsFor("user").map((tab) => tab.id)).toEqual(["chat", "versions", "documents"]);
   });
 
@@ -268,6 +266,11 @@ describe("App: roles", () => {
     await renderApp();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
       ["Chat", "Release notes", "Documents", "Tags", "Ingestion", "Users"]);
+    const labels = (group: string) =>
+      within(screen.getByRole("tablist", { name: group })).getAllByRole("tab").map((tab) => tab.textContent);
+    expect(labels("Sections")).toEqual(["Chat", "Release notes", "Documents"]);
+    expect(labels("Manage")).toEqual(["Tags", "Ingestion", "Users"]);
+    expect(screen.getByRole("heading", { name: "Manage" })).toBeTruthy();
     expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(["tags", "ingestion", "users"]);
   });
 
