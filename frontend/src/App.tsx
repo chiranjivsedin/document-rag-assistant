@@ -33,7 +33,7 @@ export const TABS = [
   { id: "chat", label: "Chat", adminOnly: false },
   { id: "documents", label: "Documents", adminOnly: false },
   { id: "tags", label: "Tags", adminOnly: true },
-  { id: "ingestion", label: "Ingestion", adminOnly: true },
+  { id: "ingestion", label: "Indexing", adminOnly: true },
   { id: "users", label: "Users", adminOnly: true },
 ] as const;
 
@@ -200,7 +200,7 @@ function AppShell({ user }: { user: CurrentUser }) {
             <LogoMark />
             <span className="brand-text">
               <span className="brand-name">Docs Assistant</span>
-              <span className="brand-sub">for OpenText Content Suite</span>
+              <span className="brand-sub">for OpenText products</span>
             </span>
           </div>
           <button type="button" className="icon-button menu-close" onClick={() => setMenuOpen(false)} aria-label="Close menu">
@@ -208,7 +208,7 @@ function AppShell({ user }: { user: CurrentUser }) {
           </button>
         </div>
 
-        <button type="button" className="button button-primary new-chat" onClick={newChat}>
+        <button type="button" className="button new-chat" onClick={newChat}>
           <PlusIcon />
           New chat
         </button>

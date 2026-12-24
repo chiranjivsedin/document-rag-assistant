@@ -197,7 +197,7 @@ npm run dev
   - **Index pending documents** starts indexing by hand, for example after Ollama was down.
 - **Tags** (administrators): the tag lists. Add categories and values, rename, retire or delete them. Ordinary users only see the values in the filters.
 - **Users** (administrators): add users, change a role, disable or enable someone (which signs them out at once), reset a password. Adding or resetting shows a temporary password **once**: copy it and pass it on privately. It works for 3 days, and the person must choose their own password when they first sign in with it. Everyone can change their own password with **Change password** under their name.
-- **Ingestion:** the same indexing as step 6, with progress and results. In Chat, the example questions follow the chosen Version.
+- **Indexing:** the same indexing as step 6, with progress and results. In Chat, the example questions follow the chosen Version.
 - Press **Ctrl+C** in this window to stop the web app.
 
 **Optional: the built web app, served by the API.** This is how a server runs it, without Node.js or Vite. Build it once, then start the API with `FRONTEND_DIST` pointing at the build:

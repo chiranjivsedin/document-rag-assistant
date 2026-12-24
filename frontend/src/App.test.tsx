@@ -50,11 +50,11 @@ async function askQuestion(user: ReturnType<typeof userEvent.setup>, text: strin
 }
 
 describe("App shell", () => {
-  it("is named Docs Assistant, for OpenText Content Suite", async () => {
+  it("is named Docs Assistant, for OpenText products", async () => {
     await renderApp();
     const brand = screen.getByRole("complementary", { name: "Main menu" }).querySelector(".brand");
     expect(brand?.querySelector(".brand-name")?.textContent).toBe("Docs Assistant");
-    expect(brand?.querySelector(".brand-sub")?.textContent).toBe("for OpenText Content Suite");
+    expect(brand?.querySelector(".brand-sub")?.textContent).toBe("for OpenText products");
   });
 
   it("shows one tab per section and opens Chat by default", async () => {
@@ -69,10 +69,10 @@ describe("App shell", () => {
 
   it("switches tabs through the URL hash", async () => {
     await renderApp();
-    await userEvent.click(screen.getByRole("tab", { name: "Ingestion" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Indexing" }));
     expect(window.location.hash).toBe("#ingestion");
-    expect(await screen.findByRole("heading", { level: 1, name: "Ingestion" })).toBeTruthy();
-    expect(selectedTab()?.textContent).toBe("Ingestion");
+    expect(await screen.findByRole("heading", { level: 1, name: "Indexing" })).toBeTruthy();
+    expect(selectedTab()?.textContent).toBe("Indexing");
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1); // the hidden panels don't count
   });
 
@@ -200,7 +200,7 @@ describe("App: chat across the shell", () => {
     await renderApp();
     const user = userEvent.setup();
     await askQuestion(user, "First question?");
-    await user.click(screen.getByRole("tab", { name: "Ingestion" }));
+    await user.click(screen.getByRole("tab", { name: "Indexing" }));
     await user.click(screen.getByRole("button", { name: "First question?" }));
     expect(window.location.hash).toBe("#chat");
   });
@@ -267,14 +267,14 @@ describe("App: roles", () => {
     expect(tabsFor("user").map((tab) => tab.id)).toEqual(["chat", "documents"]);
   });
 
-  it("an administrator also sees Tags, Ingestion and Users", async () => {
+  it("an administrator also sees Tags, Indexing and Users", async () => {
     await renderApp();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
-      ["Chat", "Documents", "Tags", "Ingestion", "Users"]);
+      ["Chat", "Documents", "Tags", "Indexing", "Users"]);
     const labels = (group: string) =>
       within(screen.getByRole("tablist", { name: group })).getAllByRole("tab").map((tab) => tab.textContent);
     expect(labels("Sections")).toEqual(["Chat", "Documents"]);
-    expect(labels("Manage")).toEqual(["Tags", "Ingestion", "Users"]);
+    expect(labels("Manage")).toEqual(["Tags", "Indexing", "Users"]);
     expect(screen.getByRole("heading", { name: "Manage" })).toBeTruthy();
     expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(["tags", "ingestion", "users"]);
   });

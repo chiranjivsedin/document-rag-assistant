@@ -12,7 +12,7 @@ import {
 } from "../../api/types";
 import { describeError, isUnavailable, type ErrorText } from "../../components/ErrorMessage";
 import { FilterChips, type FilterSelection } from "../../components/FilterChips";
-import { AlertIcon, ArrowUpIcon, IndexIcon, SparkIcon, TagIcon } from "../../components/Icons";
+import { AlertIcon, ArrowUpIcon, ChecklistIcon, SparkIcon, TagIcon } from "../../components/Icons";
 import { activeValues, findCategory, labelFor, useTags } from "../tags/useTags";
 import { ChatTurn, turnElementId, type Turn } from "./ChatTurn";
 
@@ -64,7 +64,7 @@ function exampleQuestions(filters: FilterSelection, categories: TagCategory[]): 
       filters: picked,
     },
     {
-      icon: IndexIcon,
+      icon: ChecklistIcon,
       title: "Requirements",
       question: `What are the system requirements for ${about}?`,
       filters: picked,

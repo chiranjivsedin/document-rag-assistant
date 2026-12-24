@@ -21,7 +21,7 @@ export function ChooseNewPasswordPage({ user }: { user: CurrentUser }) {
           <LogoMark />
           <span className="brand-text">
             <span className="brand-name">Docs Assistant</span>
-            <span className="brand-sub">for OpenText Content Suite</span>
+            <span className="brand-sub">for OpenText products</span>
           </span>
         </div>
         <h1>Choose a new password</h1>

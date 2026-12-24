@@ -50,6 +50,13 @@ export const IndexIcon = () => (
   </Icon>
 );
 
+export const ChecklistIcon = () => (
+  <Icon>
+    <path d="m4 6.5 1.6 1.6L8.5 5M4 16.5l1.6 1.6 2.9-3.1" />
+    <path d="M12 7h8M12 17h8" />
+  </Icon>
+);
+
 export const PlusIcon = () => (
   <Icon>
     <path d="M12 5v14M5 12h14" />

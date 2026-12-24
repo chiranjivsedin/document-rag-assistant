@@ -42,7 +42,7 @@ export function SignInPage({ sessionEnded }: { sessionEnded: boolean }) {
           <LogoMark />
           <span className="brand-text">
             <span className="brand-name">Docs Assistant</span>
-            <span className="brand-sub">for OpenText Content Suite</span>
+            <span className="brand-sub">for OpenText products</span>
           </span>
         </div>
         <h1 id="signin-title">Sign in</h1>

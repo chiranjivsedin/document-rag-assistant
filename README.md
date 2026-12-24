@@ -27,7 +27,7 @@ A **local prototype**, tested on a developer laptop with fictional sample docume
   - **Chat:** ask with optional product, version and passage-count filters. Each answer shows its `[n]` citations as buttons that open the cited passage in full, with a strip of source cards marking which ones were cited.
   - **Sidebar:** New chat, this session's questions (click one to jump back to it) and, for administrators, a Manage group (Tags, Ingestion, Users). On small screens it becomes a slide-out menu. Your name at the top right opens the account menu: theme, Change password and Sign out.
   - **Documents:** the document library: search, filter, open and download; administrators also upload, delete, edit tags and see the indexing status.
-  - **Ingestion:** starts indexing and shows progress and results.
+  - **Indexing:** starts indexing and shows progress and results.
 - **Answer checks:** a reply that is only a citation (`[1]`) or only says the passages don't state the answer becomes the standard "I don't know" reply, and repeated citations are merged.
 
 Everything runs locally: the models are served by Ollama on your machine, so documents and questions are not sent to a cloud service.

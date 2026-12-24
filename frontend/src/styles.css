@@ -335,6 +335,12 @@ textarea {
   flex: none; /* a long session list must not squash it */
   width: 100%;
   margin-bottom: 12px;
+  background: transparent; /* outlined: filled white would look like the selected tab below it */
+  box-shadow: none;
+}
+
+.new-chat:hover:not(:disabled) {
+  background: var(--surface-3);
 }
 
 .nav {
@@ -361,6 +367,12 @@ textarea {
   font-weight: 500;
   border: 1px solid transparent;
   transition: background-color 120ms ease, color 120ms ease;
+}
+
+/* One size for every tab's icon, so the labels line up. */
+.nav-item .icon {
+  width: 18px;
+  height: 18px;
 }
 
 .nav-item:hover {
