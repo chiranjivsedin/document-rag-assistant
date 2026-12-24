@@ -45,8 +45,13 @@ interface Chip {
 }
 
 /** A document's tags: its product, version and type (its folders; a file higher up the tree has fewer), then its
- * extra tags, each by its label from the master lists. Retired values and values missing from the lists are marked. */
-function Tags({ document, categories }: { document: DocumentRecord; categories: TagCategory[] }) {
+ * extra tags, each by its label from the master lists. `showMarks` (administrators) marks retired values and values
+ * missing from the lists. */
+function Tags({ document, categories, showMarks }: {
+  document: DocumentRecord;
+  categories: TagCategory[];
+  showMarks: boolean;
+}) {
   const chips: Chip[] = [];
   for (const key of BUILTIN_KEYS) {
     const code = document[key];
@@ -58,7 +63,7 @@ function Tags({ document, categories }: { document: DocumentRecord; categories: 
       key,
       category: category?.label ?? FALLBACK_LABELS[key],
       text: value?.label ?? code,
-      mark: unlisted ? "unlisted" : value && !value.active ? "retired" : null,
+      mark: !showMarks ? null : unlisted ? "unlisted" : value && !value.active ? "retired" : null,
     });
   }
   for (const tag of document.tags ?? []) {
@@ -66,7 +71,7 @@ function Tags({ document, categories }: { document: DocumentRecord; categories: 
       key: `tag-${tag.id}`,
       category: findCategory(categories, tag.category)?.label ?? tag.category,
       text: tag.label,
-      mark: tag.active ? null : "retired",
+      mark: !showMarks || tag.active ? null : "retired",
     });
   }
   if (chips.length === 0) return <span className="doc-no-folders" title="Not in a product folder">—</span>;
@@ -238,7 +243,8 @@ function Actions({
 
 /**
  * The library as a table; on narrow screens each row becomes a card (see .doc-table in styles.css). Everyone can open
- * and download; `canManage` (administrators) adds editing tags and deleting.
+ * and download; `canManage` (administrators) adds editing tags, deleting, and where the file is and how its indexing
+ * went. Everyone else only learns when a document isn't searchable yet, since Chat can't answer from it.
  */
 export function DocumentTable({
   documents,
@@ -262,7 +268,7 @@ export function DocumentTable({
         <tr>
           <th scope="col">Document</th>
           <th scope="col">Tags</th>
-          <th scope="col">Status</th>
+          {canManage && <th scope="col">Status</th>}
           <th scope="col">
             <span className="sr-only">Actions</span>
           </th>
@@ -276,18 +282,27 @@ export function DocumentTable({
                 <FileIcon />
                 <strong>{document.filename}</strong>
               </span>
-              <code className="doc-source" title={document.source}>
-                {document.source}
-              </code>
+              {canManage && (
+                <code className="doc-source" title={document.source}>
+                  {document.source}
+                </code>
+              )}
               <span className="doc-meta">
                 <span className="doc-number">{formatSize(document.size_bytes)}</span> · added{" "}
                 <time dateTime={document.added_at}>{formatDate(document.added_at)}</time>
-                {document.origin === "folder" && " · found in the documents folder"}
+                {canManage && document.origin === "folder" && " · found in the documents folder"}
               </span>
-              {document.status === "failed" && document.error && <span className="doc-error">{document.error}</span>}
+              {canManage && document.status === "failed" && document.error && (
+                <span className="doc-error">{document.error}</span>
+              )}
+              {!canManage && document.status !== "indexed" && (
+                <span className="doc-unsearchable" title="Chat can't answer from this document yet">
+                  Not searchable yet
+                </span>
+              )}
             </td>
             <td data-label="Tags">
-              <Tags document={document} categories={categories} />
+              <Tags document={document} categories={categories} showMarks={canManage} />
               {editing === document.id && (
                 <EditTags
                   document={document}
@@ -300,9 +315,11 @@ export function DocumentTable({
                 />
               )}
             </td>
-            <td data-label="Status">
-              <StatusBadge document={document} />
-            </td>
+            {canManage && (
+              <td data-label="Status">
+                <StatusBadge document={document} />
+              </td>
+            )}
             <td className="doc-actions-cell">
               <Actions
                 document={document}

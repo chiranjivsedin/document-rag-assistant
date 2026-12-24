@@ -26,7 +26,8 @@ function hasTag(document: DocumentRecord, category: TagCategory, code: string): 
 /**
  * The document library: upload files, see whether each one is indexed, open or download the original, and delete
  * it. `active` is true while this tab is shown: the list loads (again) when the tab is opened, and keeps checking
- * only while it is shown and a document is still waiting to be indexed.
+ * only while it is shown and a document is still waiting to be indexed. Ordinary users get a reading view: search,
+ * filter, open and download, without the indexing details.
  */
 export function DocumentsPage({
   active,
@@ -108,7 +109,7 @@ export function DocumentsPage({
               : "The documents the assistant answers from. Open one to read the passage an answer cites."}
           </p>
         </div>
-        {state.kind === "loaded" && (
+        {canManage && state.kind === "loaded" && (
           <dl className="library-counts" aria-label="Library summary">
             <div>
               <dt>Documents</dt>
@@ -150,7 +151,9 @@ export function DocumentsPage({
             <input
               type="search"
               className="search-field"
-              placeholder="Search name, path, product, version or type"
+              placeholder={
+                canManage ? "Search name, path, product, version or type" : "Search name, product, version or type"
+              }
               aria-label="Search documents"
               value={search}
               onChange={(event) => {
@@ -158,22 +161,24 @@ export function DocumentsPage({
                 setPage(1);
               }}
             />
-            <select
-              className="select-field"
-              aria-label="Filter by status"
-              value={statusFilter}
-              onChange={(event) => {
-                setStatusFilter(event.target.value as DocumentStatus | "all");
-                setPage(1);
-              }}
-            >
-              <option value="all">All statuses</option>
-              {(Object.keys(STATUS_LABELS) as DocumentStatus[]).map((status) => (
-                <option key={status} value={status}>
-                  {STATUS_LABELS[status]}
-                </option>
-              ))}
-            </select>
+            {canManage && (
+              <select
+                className="select-field"
+                aria-label="Filter by status"
+                value={statusFilter}
+                onChange={(event) => {
+                  setStatusFilter(event.target.value as DocumentStatus | "all");
+                  setPage(1);
+                }}
+              >
+                <option value="all">All statuses</option>
+                {(Object.keys(STATUS_LABELS) as DocumentStatus[]).map((status) => (
+                  <option key={status} value={status}>
+                    {STATUS_LABELS[status]}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               className="button button-ghost button-small"
@@ -244,7 +249,7 @@ export function DocumentsPage({
                 ? `Showing ${first}–${first + current.items.length - 1} of ${shown.length}` +
                   (shown.length < documents.length ? ` matching documents (${documents.length} in total)` : " documents")
                 : `Showing ${shown.length} of ${documents.length} ${documents.length === 1 ? "document" : "documents"}`}
-              {counts.waiting > 0 && active ? " · checking indexing progress every few seconds" : ""}
+              {canManage && counts.waiting > 0 && active ? " · checking indexing progress every few seconds" : ""}
             </p>
             <DocumentTable
               documents={current.items}

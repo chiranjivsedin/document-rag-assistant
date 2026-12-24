@@ -636,6 +636,26 @@ describe("an ordinary user (not an administrator)", () => {
     expect(api.count("GET /comparison/status")).toBe(0);
   });
 
+  it("sees no indexing details, only which documents aren't searchable yet", async () => {
+    server({ "GET /documents": list(INDEXED, PENDING, FAILED, { ...FOLDER, unlisted: ["product"] }) });
+    const { container } = render(<DocumentsPage active />);
+    await screen.findByText("Release Notes.pdf");
+    expect(screen.queryByLabelText("Library summary")).toBeNull();
+    expect(screen.getByText("Showing 4 of 4 documents")).toBeTruthy();
+    expect(screen.queryByLabelText("Filter by status")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Status" })).toBeNull();
+    expect(container.textContent).not.toMatch(
+      /notes\.pdf\/|documentum\/16\.2|passages|Pending|Failed|No text could be extracted|documents folder|master list|indexing/i,
+    );
+    expect(screen.getByPlaceholderText("Search name, product, version or type")).toBeTruthy();
+    expect(within(rowFor("Release Notes.pdf")).queryByText("Not searchable yet")).toBeNull();
+    for (const name of ["waiting.md", "scan.pdf"]) {
+      expect(within(rowFor(name)).getByText("Not searchable yet")).toBeTruthy();
+    }
+    expect(within(rowFor("scan.pdf")).getByRole("link", { name: "Open scan.pdf" })).toBeTruthy();
+    expect(within(rowFor("scan.pdf")).getByRole("link", { name: "Download scan.pdf" })).toBeTruthy();
+  });
+
   it("an empty library says an administrator adds documents", async () => {
     server({ "GET /documents": list() });
     render(<DocumentsPage active />);
