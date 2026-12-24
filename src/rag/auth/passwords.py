@@ -1,6 +1,7 @@
 """Passwords: hashed with Argon2id (argon2-cffi's recommended settings, never stored or logged as typed), and the
 rules a new password must meet."""
 
+import secrets
 from functools import cache
 
 from argon2 import PasswordHasher
@@ -8,6 +9,9 @@ from argon2.exceptions import InvalidHashError, VerificationError
 
 MIN_LENGTH = 12
 MAX_LENGTH = 256  # hashing is slow on purpose; an enormous password would only make it slower
+
+# No characters that are easily mistaken for each other when read out or typed (0/O, 1/l/I, o).
+_TEMPORARY_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 _hasher = PasswordHasher()
 
@@ -26,6 +30,12 @@ def check_password(password: str, username: str | None = None) -> None:
         raise WeakPassword("The password can't be only spaces.")
     if username and password.strip().casefold() == username.strip().casefold():
         raise WeakPassword("The password can't be the username.")
+
+
+def generate_temporary_password() -> str:
+    """A random password to hand to a user, e.g. "Kp7m-Tq4x-Wn9c" (12 random characters, about 69 bits)."""
+    groups = ("".join(secrets.choice(_TEMPORARY_ALPHABET) for _ in range(4)) for _ in range(3))
+    return "-".join(groups)
 
 
 def hash_password(password: str) -> str:

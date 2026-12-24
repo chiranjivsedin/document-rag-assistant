@@ -13,6 +13,7 @@ export interface CurrentUser {
   username: string;
   display_name: string;
   role: "user" | "admin";
+  must_change_password?: boolean; // signed in with a temporary password: the server allows nothing else until it is changed
 }
 
 /** GET /users (admin): one account. Never includes anything about its password. */
@@ -24,6 +25,13 @@ export interface UserRecord {
   active: boolean;
   created_at: string | null;
   last_login_at: string | null;
+  temporary_password_expires_at?: string | null; // set until the user has chosen their own password
+}
+
+/** POST /users and POST /users/{id}/temporary-password: the only time the server gives this password. */
+export interface TemporaryPassword {
+  user: UserRecord;
+  temporary_password: string;
 }
 
 /** PATCH /users/{id}: what to change (at least one). */

@@ -16,6 +16,7 @@ import type {
   TagValueChange,
   UploadedDocument,
   UploadFields,
+  TemporaryPassword,
   UserChange,
   UserRecord,
 } from "./types";
@@ -284,14 +285,13 @@ export async function listUsers(signal?: AbortSignal): Promise<UserRecord[]> {
   throw failure(response, body);
 }
 
-/** POST /users (admin): add a user with a first password. 409 = the username is taken, 422 = what to fix. */
+/** POST /users (admin): add a user; the answer has their temporary password. 409 = username taken, 422 = what to fix. */
 export async function addUser(user: {
   username: string;
   display_name: string;
   role: "user" | "admin";
-  password: string;
-}): Promise<UserRecord> {
-  return (await sendJson("/users", "POST", user)) as UserRecord;
+}): Promise<TemporaryPassword> {
+  return (await sendJson("/users", "POST", user)) as TemporaryPassword;
 }
 
 /** PATCH /users/{id} (admin): rename, change the role, disable or enable. 409 = your own account / last admin. */
@@ -299,9 +299,9 @@ export async function changeUser(id: number, change: UserChange): Promise<UserRe
   return (await sendJson(`/users/${id}`, "PATCH", change)) as UserRecord;
 }
 
-/** PUT /users/{id}/password (admin): set a new password; the user's sessions end. */
-export async function setUserPassword(id: number, password: string): Promise<void> {
-  await sendJson(`/users/${id}/password`, "PUT", { password });
+/** POST /users/{id}/temporary-password (admin): a new temporary password; the old one and the user's sessions end. */
+export async function resetUserPassword(id: number): Promise<TemporaryPassword> {
+  return (await sendJson(`/users/${id}/temporary-password`, "POST")) as TemporaryPassword;
 }
 
 /** PUT /auth/password: change your own password. 400 = the current one is wrong; other sessions end. */

@@ -15,6 +15,7 @@ import {
 import type { CurrentUser } from "./api/types";
 import { AccountMenu } from "./features/auth/AccountMenu";
 import { ChangePasswordDialog } from "./features/auth/ChangePasswordDialog";
+import { ChooseNewPasswordPage } from "./features/auth/ChooseNewPasswordPage";
 import { SignInPage } from "./features/auth/SignInPage";
 import { AuthProvider, useAuth } from "./features/auth/useAuth";
 import { ChatPage, type HistoryItem } from "./features/chat/ChatPage";
@@ -93,6 +94,7 @@ function AuthGate() {
     );
   }
   if (state.kind === "signed-out") return <SignInPage sessionEnded={state.sessionEnded} />;
+  if (state.user.must_change_password) return <ChooseNewPasswordPage user={state.user} />;
   // Keyed by user: someone else signing in on this browser starts with a fresh app, not the last user's screens.
   return <AppShell key={state.user.username} user={state.user} />;
 }

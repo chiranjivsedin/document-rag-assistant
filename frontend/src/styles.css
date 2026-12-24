@@ -2795,11 +2795,8 @@ textarea {
   margin: 0;
 }
 .user-form-actions,
-.password-field {
-  grid-column: 1 / -1; /* their own row: the password and its two buttons need the width */
-}
-.password-field .password-row {
-  max-width: 520px;
+.user-form-note {
+  grid-column: 1 / -1;
 }
 .password-row {
   display: flex;
@@ -2810,25 +2807,35 @@ textarea {
   flex: 1;
   min-width: 0;
 }
-.set-password {
+.reset-confirm {
   display: grid;
   gap: 6px;
   justify-items: end;
-  max-width: 320px;
+  max-width: 280px;
   margin-left: auto;
+  text-align: right;
 }
-.set-password input {
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
+.reset-confirm .hint {
+  font-size: 12.5px;
+}
+.issued-account {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  font-size: 14px;
+}
+.issued-account dt {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-3);
+}
+.issued-account dd {
+  margin: 0;
   color: var(--text);
 }
-.set-password .hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-3);
+.password-row .issued-password {
+  font-family: ui-monospace, Consolas, monospace; /* every character has to be told apart */
+  font-size: 15px;
 }
 .users-table .select-field {
   height: 32px;
@@ -2875,11 +2882,12 @@ textarea {
   font-size: 18px;
   color: var(--text);
 }
-.dialog form {
+.password-form {
   display: grid;
   gap: 12px;
 }
-.dialog .hint {
+.dialog .hint,
+.password-form .hint {
   margin: 0;
   font-size: 12.5px;
   color: var(--text-3);

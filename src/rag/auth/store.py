@@ -46,6 +46,15 @@ class User:
     # Bookkeeping, not part of who the user is: two copies of a user taken before and after a sign-in are equal.
     created_at: datetime | None = field(default=None, compare=False)
     last_login_at: datetime | None = field(default=None, compare=False)
+    # Set while the password is a temporary one from an administrator; None once the user has chosen their own.
+    temporary_password_expires_at: datetime | None = None
+
+    @property
+    def must_change_password(self) -> bool:
+        return self.temporary_password_expires_at is not None
+
+    def temporary_password_expired(self, now: datetime) -> bool:
+        return self.temporary_password_expires_at is not None and self.temporary_password_expires_at <= now
 
 
 def check_username(username: str) -> str:
@@ -96,8 +105,12 @@ class UserStore:
                     password_hash text NOT NULL,
                     active boolean NOT NULL DEFAULT true,
                     created_at timestamptz NOT NULL DEFAULT now(),
-                    last_login_at timestamptz
+                    last_login_at timestamptz,
+                    temporary_password_expires_at timestamptz
                 )""").format(users=self.users))
+            # Tables made before temporary passwords existed: their users chose their passwords, so NULL is right.
+            conn.execute(sql.SQL("ALTER TABLE {} ADD COLUMN IF NOT EXISTS temporary_password_expires_at timestamptz")
+                         .format(self.users))
             conn.execute(sql.SQL("""
                 CREATE TABLE IF NOT EXISTS {sessions} (
                     token_hash text PRIMARY KEY,
@@ -111,14 +124,17 @@ class UserStore:
             conn.execute(sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} (expires_at)").format(
                 self._sessions_expiry, self.sessions))
 
-    def add_user(self, username: str, display_name: str, role: str, password_hash: str) -> User:
-        """Add an active user; UserExists if the username is taken, InvalidUser if a field can't be used."""
+    def add_user(self, username: str, display_name: str, role: str, password_hash: str,
+                 temporary_until: datetime | None = None) -> User:
+        """Add an active user; UserExists if the username is taken, InvalidUser if a field can't be used.
+        `temporary_until`: the password is a temporary one that must be changed before then."""
         username, display_name, role = check_username(username), check_display_name(display_name), check_role(role)
-        query = sql.SQL("INSERT INTO {} (username, display_name, role, password_hash) VALUES (%s, %s, %s, %s) "
-                        "RETURNING *").format(self.users)
+        query = sql.SQL("INSERT INTO {} (username, display_name, role, password_hash, "
+                        "temporary_password_expires_at) VALUES (%s, %s, %s, %s, %s) RETURNING *").format(self.users)
         try:
             with self._connect() as conn, conn.cursor(row_factory=dict_row) as cur:
-                return _user(cur.execute(query, (username, display_name, role, password_hash)).fetchone())
+                return _user(cur.execute(query, (username, display_name, role, password_hash,
+                                                 temporary_until)).fetchone())
         except psycopg.errors.UniqueViolation:
             raise UserExists(f"A user named '{username}' already exists.") from None
 
@@ -176,18 +192,23 @@ class UserStore:
         """Enable or disable a user (see update_user). False if there is no such user."""
         return self.update_user(user_id, active=active) is not None
 
-    def set_password_hash(self, user_id: int, password_hash: str) -> None:
-        """Store a new hash of the same password (a rehash at sign-in): sessions are kept."""
+    def set_password_hash(self, user_id: int, password_hash: str, old_hash: str) -> None:
+        """Store a new hash of the same password (a rehash at sign-in): sessions are kept. Does nothing if the
+        password was replaced meanwhile, so an old password can't come back."""
         with self._connect() as conn:
-            conn.execute(sql.SQL("UPDATE {} SET password_hash = %s WHERE id = %s").format(self.users),
-                         (password_hash, user_id))
+            conn.execute(sql.SQL("UPDATE {} SET password_hash = %s WHERE id = %s AND password_hash = %s")
+                         .format(self.users), (password_hash, user_id, old_hash))
 
-    def replace_password(self, user_id: int, password_hash: str, keep_session: str | None = None) -> bool:
+    def replace_password(self, user_id: int, password_hash: str, keep_session: str | None = None,
+                         temporary_until: datetime | None = None, old_hash: str | None = None) -> bool:
         """Set a new password and end the user's sessions, except `keep_session` (a token hash: the browser that made
-        the change). False if there is no such user."""
+        the change). With `temporary_until` it is a temporary password; without, the user's own. With `old_hash`,
+        only if that is still the stored one (nobody replaced the password meanwhile). False if nothing changed."""
         with self._connect() as conn:
-            changed = conn.execute(sql.SQL("UPDATE {} SET password_hash = %s WHERE id = %s").format(self.users),
-                                   (password_hash, user_id)).rowcount
+            changed = conn.execute(
+                sql.SQL("UPDATE {} SET password_hash = %s, temporary_password_expires_at = %s "
+                        "WHERE id = %s AND (%s::text IS NULL OR password_hash = %s)").format(self.users),
+                (password_hash, temporary_until, user_id, old_hash, old_hash)).rowcount
             if changed:
                 conn.execute(sql.SQL("DELETE FROM {} WHERE user_id = %s AND token_hash IS DISTINCT FROM %s")
                              .format(self.sessions), (user_id, keep_session))
@@ -228,4 +249,5 @@ class UserStore:
 def _user(row: dict) -> User:
     return User(id=row["id"], username=row["username"], display_name=row["display_name"], role=row["role"],
                 active=row["active"], password_hash=row["password_hash"], created_at=row.get("created_at"),
-                last_login_at=row.get("last_login_at"))
+                last_login_at=row.get("last_login_at"),
+                temporary_password_expires_at=row.get("temporary_password_expires_at"))

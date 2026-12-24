@@ -409,13 +409,14 @@ class FakeUserStore:
     def create_tables(self):
         pass
 
-    def add_user(self, username, display_name, role, password_hash) -> User:
+    def add_user(self, username, display_name, role, password_hash, temporary_until=None) -> User:
         self._maybe_fail("add_user")
         username, display_name, role = check_username(username), check_display_name(display_name), check_role(role)
         if self.get_user(username):
             raise UserExists(f"A user named '{username}' already exists.")
         user = User(id=len(self.users) + 1, username=username, display_name=display_name, role=role, active=True,
-                    password_hash=password_hash, created_at=datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc))
+                    password_hash=password_hash, created_at=datetime(2026, 12, 22, 9, 0, tzinfo=timezone.utc),
+                    temporary_password_expires_at=temporary_until)
         self.users[user.id] = user
         return user
 
@@ -455,14 +456,18 @@ class FakeUserStore:
     def set_active(self, user_id, active) -> bool:
         return self.update_user(user_id, active=active) is not None
 
-    def set_password_hash(self, user_id, password_hash):
-        self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash)
+    def set_password_hash(self, user_id, password_hash, old_hash):
+        if self.users[user_id].password_hash == old_hash:
+            self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash)
 
-    def replace_password(self, user_id, password_hash, keep_session=None) -> bool:
+    def replace_password(self, user_id, password_hash, keep_session=None, temporary_until=None, old_hash=None) -> bool:
         self._maybe_fail("replace_password")
         if user_id not in self.users:
             return False
-        self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash)
+        if old_hash is not None and self.users[user_id].password_hash != old_hash:
+            return False
+        self.users[user_id] = dataclasses.replace(self.users[user_id], password_hash=password_hash,
+                                                  temporary_password_expires_at=temporary_until)
         self.sessions = {h: s for h, s in self.sessions.items() if s["user_id"] != user_id or h == keep_session}
         return True
 

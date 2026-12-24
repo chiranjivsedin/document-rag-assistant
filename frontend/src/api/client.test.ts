@@ -18,7 +18,7 @@ import {
   getCurrentUser,
   getHealth,
   listUsers,
-  setUserPassword,
+  resetUserPassword,
   startPrepare,
   getIngestJob,
   onSessionEnded,
@@ -374,16 +374,17 @@ describe("users", () => {
   });
 
   it("sends each change to its endpoint as JSON", async () => {
-    let fetch = respond(201, USER);
-    await addUser({ username: "asha", display_name: "Asha Rao", role: "user", password: "first password!" });
+    const issued = { user: USER, temporary_password: "Kp7m-Tq4x-Wn9c" };
+    let fetch = respond(201, issued);
+    expect(await addUser({ username: "asha", display_name: "Asha Rao", role: "user" })).toEqual(issued);
     expect(sent(fetch)).toEqual(["/users", "POST",
-      { username: "asha", display_name: "Asha Rao", role: "user", password: "first password!" }]);
+      { username: "asha", display_name: "Asha Rao", role: "user" }]);
     fetch = respond(200, USER);
     await changeUser(2, { active: false });
     expect(sent(fetch)).toEqual(["/users/2", "PATCH", { active: false }]);
-    fetch = respond(204);
-    await setUserPassword(2, "new password here");
-    expect(sent(fetch)).toEqual(["/users/2/password", "PUT", { password: "new password here" }]);
+    fetch = respond(200, issued);
+    expect(await resetUserPassword(2)).toEqual(issued);
+    expect(sent(fetch)).toEqual(["/users/2/temporary-password", "POST", undefined]);
     fetch = respond(204);
     await changeOwnPassword("old password", "new password here");
     expect(sent(fetch)).toEqual(["/auth/password", "PUT",
@@ -395,7 +396,6 @@ describe("users", () => {
 
   it("passwords never go in the URL", async () => {
     const fetch = respond(204);
-    await setUserPassword(2, "secret password 1");
     await changeOwnPassword("secret password 0", "secret password 1");
     for (const [url] of fetch.mock.calls as unknown as Array<[string]>) expect(url).not.toContain("secret");
   });

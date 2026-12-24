@@ -16,6 +16,9 @@ USER_ROUTES (asking questions, reading the library and the tag lists, their own 
 - require_role, which runs before every API route, checks the route that actually matched, so an admin route whose
   path happens to fit a user template (/documents/stats next to /documents/{document_id}) is still refused.
 
+A user whose password is a temporary one (new, or reset by an administrator) may only see who they are, choose a new
+password and sign out, whatever their role; everything else answers 403 until they have (CHOOSE_PASSWORD_ROUTES).
+
 The session token travels in an HttpOnly, SameSite=Strict cookie (Secure unless SESSION_COOKIE_SECURE=false), so
 page scripts can't read it and other sites can't send it. The /docs pages and the OpenAPI schema need a session too.
 """
@@ -36,7 +39,7 @@ from rag.api.errors import backend_failure
 from rag.api.schemas import ErrorResponse
 from rag.auth.manage import SamePassword, UserAdmin, UserNotFound, WrongCurrentPassword
 from rag.auth.passwords import WeakPassword
-from rag.auth.sessions import SESSION_COOKIE, Authenticator
+from rag.auth.sessions import SESSION_COOKIE, Authenticator, TemporaryPasswordExpired
 from rag.auth.store import User
 from rag.config import Settings
 
@@ -46,7 +49,10 @@ SIGN_IN_REQUIRED = "Sign in required."
 WRONG_CREDENTIALS = "Wrong username or password."
 SIGN_IN_UNAVAILABLE = "Sign-in is unavailable right now. Try again shortly."
 ADMIN_ONLY = "Only an administrator can do this."
+CHOOSE_PASSWORD = "Choose a new password first."
 PUBLIC = {("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/health"), ("HEAD", "/health")}
+# All that a user with a temporary password may do, besides PUBLIC.
+CHOOSE_PASSWORD_ROUTES = {("GET", "/auth/me"), ("PUT", "/auth/password")}
 # What a signed-in user with the role "user" may do, as (method, route template). Everything else is for admins.
 USER_ROUTES = {
     ("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/auth/me"), ("PUT", "/auth/password"),
@@ -81,6 +87,12 @@ class CurrentUser(BaseModel):
     username: str
     display_name: str
     role: str
+    must_change_password: bool  # true while the password is a temporary one: nothing else is allowed until it is changed
+
+
+def current_user_body(user: User) -> CurrentUser:
+    return CurrentUser(username=user.username, display_name=user.display_name, role=user.role,
+                       must_change_password=user.must_change_password)
 
 
 def session_token(scope: Scope) -> str | None:
@@ -131,6 +143,12 @@ class RequireSignIn:
                 if not public:  # fail closed: without a working session check, only public requests go on
                     await JSONResponse({"detail": SIGN_IN_UNAVAILABLE}, status_code=503)(scope, receive, send)
                     return
+        if user is not None and user.must_change_password:
+            if public:
+                user = None  # public requests go on as if signed out (/health then gives no details)
+            elif (method, path) not in CHOOSE_PASSWORD_ROUTES:
+                await JSONResponse({"detail": CHOOSE_PASSWORD}, status_code=403)(scope, receive, send)
+                return
         scope.setdefault("state", {})["user"] = user
         if user is None and not public:
             await JSONResponse({"detail": SIGN_IN_REQUIRED}, status_code=401)(scope, receive, send)
@@ -161,6 +179,9 @@ def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
         try:
             auth.sign_out(request.cookies.get(SESSION_COOKIE))  # a sign-in always starts a fresh session
             result = auth.sign_in(body.username, body.password)
+        except TemporaryPasswordExpired as error:
+            logger.info("Sign-in for %r with an expired temporary password", body.username[:64])
+            raise HTTPException(status_code=401, detail=str(error)) from None
         except Exception as error:
             failure = backend_failure(error)
             if failure is None:
@@ -173,7 +194,7 @@ def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
         user, token = result
         logger.info("User %s signed in", user.username)
         response.set_cookie(SESSION_COOKIE, token, max_age=settings.session_hours * 3600, **cookie)
-        return CurrentUser(username=user.username, display_name=user.display_name, role=user.role)
+        return current_user_body(user)
 
     @router.post("/logout", status_code=204)
     def logout(request: Request) -> Response:
@@ -195,12 +216,13 @@ def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
         user = current_user(request)
         if user is None:  # not reachable through RequireSignIn; kept so the endpoint is safe on its own
             raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
-        return CurrentUser(username=user.username, display_name=user.display_name, role=user.role)
+        return current_user_body(user)
 
     @router.put("/password", status_code=204,
                 responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
     def change_password(body: PasswordChange, request: Request) -> Response:
-        """Change your own password. Your other sessions end; this one stays signed in."""
+        """Change your own password. Your other sessions end; this one stays signed in. With a
+        temporary password this is the only way on: `current_password` is then the temporary one."""
         user = current_user(request)
         if user is None:  # not reachable through RequireSignIn
             raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)

@@ -122,7 +122,7 @@ def test_exposed_endpoints(client):
         "/tags", "/tags/categories", "/tags/categories/{key}/values", "/tags/values/{value_id}",
         "/comparison/status", "/comparison/prepare", "/comparison/prepare/{job_id}",
         "/auth/login", "/auth/logout", "/auth/me", "/auth/password",
-        "/users", "/users/{user_id}", "/users/{user_id}/password",
+        "/users", "/users/{user_id}", "/users/{user_id}/temporary-password",
     }
     assert client.get("/docs").status_code == 200
 

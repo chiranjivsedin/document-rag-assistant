@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { UserRecord } from "../../api/types";
-import { generatePassword, UsersPage } from "./UsersPage";
+import { UsersPage } from "./UsersPage";
 
 const LEAD: UserRecord = { id: 1, username: "lead", display_name: "Team Lead", role: "admin", active: true,
   created_at: "2026-12-22T09:00:00Z", last_login_at: "2026-12-22T10:00:00Z" };
@@ -32,7 +32,10 @@ function server(routes: Record<string, Handler | Handler[]>) {
 }
 
 const json = (body: unknown, status = 200): Handler => () => Response.json(body, { status });
-const noContent: Handler = () => new Response(null, { status: 204 });
+const IN_THREE_DAYS = new Date(Date.now() + 3 * 24 * 3600_000).toISOString();
+const PASSWORD = "Kp7m-Tq4x-Wn9c";
+const issued = (user: UserRecord, password = PASSWORD) =>
+  ({ user: { ...user, temporary_password_expires_at: IN_THREE_DAYS }, temporary_password: password });
 
 function rowOf(username: string) {
   const row = screen.getAllByRole("row").find((r) => within(r).queryByText(username));
@@ -60,41 +63,52 @@ describe("UsersPage", () => {
     expect(within(lead).queryByRole("button", { name: "Disable lead" })).toBeNull();
   });
 
-  it("adds a user, checking the form in the browser first", async () => {
+  it("adds a user and shows their temporary password once, until Done", async () => {
     const api = server({
-      "GET /users": [json({ users: [LEAD] }), json({ users: [ASHA, LEAD] })],
-      "POST /users": json(ASHA, 201),
+      "GET /users": [json({ users: [LEAD] }), json({ users: [issued(ASHA).user, LEAD] })],
+      "POST /users": json(issued(ASHA), 201),
     });
-    const user = userEvent.setup();
+    const user = userEvent.setup(); // also gives the page a clipboard to write to
     render(<UsersPage active currentUsername="lead" />);
     await screen.findByText("Team Lead");
 
     await user.click(screen.getByRole("button", { name: "Add user" }));
     expect(screen.getByText(/3 to 64 characters/)).toBeTruthy();
-    expect(screen.getByText("At least 12 characters.")).toBeTruthy();
     expect(api.sent("POST /users")).toEqual([]);
 
     await user.type(screen.getByLabelText("Username"), " Asha ");
     await user.type(screen.getByLabelText("Name"), "Asha Rao");
-    await user.type(screen.getByLabelText("First password"), "asha's first password");
     await user.click(screen.getByRole("button", { name: "Add user" }));
-    expect(await screen.findByText("Added Asha Rao (asha).")).toBeTruthy();
-    expect(api.sent("POST /users")).toEqual([
-      { username: "asha", display_name: "Asha Rao", role: "user", password: "asha's first password" }]);
-    expect((screen.getByLabelText("First password") as HTMLInputElement).value).toBe(""); // not kept on screen
-    await screen.findByText("Asha Rao");
+    const dialog = await screen.findByRole("dialog", { name: "Asha Rao has been added" });
+    expect(api.sent("POST /users")).toEqual([{ username: "asha", display_name: "Asha Rao", role: "user" }]);
+    expect((within(dialog).getByLabelText("Temporary password") as HTMLInputElement).value).toBe(PASSWORD);
+    expect(dialog.textContent).toContain("It won't be shown again.");
+
+    await user.click(within(dialog).getByRole("button", { name: "Copy password" }));
+    expect(await within(dialog).findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(await navigator.clipboard.readText()).toBe(PASSWORD);
+
+    await user.keyboard("{Escape}");
+    await user.click(dialog.parentElement as HTMLElement); // outside it
+    expect(screen.getByRole("dialog")).toBeTruthy(); // neither closes it
+    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.body.innerHTML).not.toContain(PASSWORD);
+    expect(within(rowOf("asha")).getByText(/^Temporary password until /)).toBeTruthy();
   });
 
-  it("generates a first password and shows it to hand over", async () => {
-    server({ "GET /users": json({ users: [LEAD] }) });
+  it("selects the password when the browser refuses to copy", async () => {
+    server({ "GET /users": json({ users: [ASHA, LEAD] }), "POST /users/2/temporary-password": json(issued(ASHA)) });
     const user = userEvent.setup();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
     render(<UsersPage active currentUsername="lead" />);
-    await screen.findByText("Team Lead");
-    const field = screen.getByLabelText("First password") as HTMLInputElement;
-    expect(field.type).toBe("password");
-    await user.click(screen.getAllByRole("button", { name: "Generate" })[0]);
-    expect(field.value).toHaveLength(18);
-    expect(field.type).toBe("text");
+    await screen.findByText("Asha Rao");
+    await user.click(screen.getByRole("button", { name: "Reset the password of asha" }));
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    await user.click(await screen.findByRole("button", { name: "Copy password" }));
+    expect(await screen.findByText(/press Ctrl\+C/)).toBeTruthy();
+    const field = screen.getByLabelText("Temporary password") as HTMLInputElement;
+    expect(field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)).toBe(PASSWORD);
   });
 
   it("shows the server's reason when a user can't be added", async () => {
@@ -107,7 +121,6 @@ describe("UsersPage", () => {
     await screen.findByText("Team Lead");
     await user.type(screen.getByLabelText("Username"), "lead");
     await user.type(screen.getByLabelText("Name"), "Another Lead");
-    await user.type(screen.getByLabelText("First password"), "a long first password");
     await user.click(screen.getByRole("button", { name: "Add user" }));
     expect((await screen.findByRole("alert")).textContent).toContain("already exists");
   });
@@ -142,20 +155,37 @@ describe("UsersPage", () => {
     expect(within(rowOf("asha")).getByText("Active")).toBeTruthy();
   });
 
-  it("sets a new password for a user", async () => {
-    const api = server({ "GET /users": json({ users: [ASHA, LEAD] }), "PUT /users/2/password": noContent });
+  it("resets a password only after confirming, never the administrator's own", async () => {
+    const api = server({
+      "GET /users": json({ users: [ASHA, LEAD] }),
+      "POST /users/2/temporary-password": [json(issued(ASHA)), json(issued(ASHA, "Zz9y-Xx8w-Vv7u"))],
+    });
+    const resets = () => api.calls.filter((c) => c.key.endsWith("/temporary-password")).length;
     const user = userEvent.setup();
     render(<UsersPage active currentUsername="lead" />);
     await screen.findByText("Asha Rao");
-    await user.click(screen.getByRole("button", { name: "Set a new password for asha" }));
-    const field = screen.getByRole("textbox", { name: "New password for asha" });
-    await user.type(field, "short");
-    expect((screen.getByRole("button", { name: "Set password" }) as HTMLButtonElement).disabled).toBe(true);
-    await user.clear(field);
-    await user.type(field, "asha's new password");
-    await user.click(screen.getByRole("button", { name: "Set password" }));
-    expect(await screen.findByText("Set a new password for Asha Rao.")).toBeTruthy();
-    expect(api.sent("PUT /users/2/password")).toEqual([{ password: "asha's new password" }]);
+    expect(screen.queryByRole("button", { name: "Reset the password of lead" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Reset the password of asha" }));
+    expect(screen.getByText(/current password stops working/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(resets()).toBe(0);
+
+    for (const password of [PASSWORD, "Zz9y-Xx8w-Vv7u"]) {
+      await user.click(screen.getByRole("button", { name: "Reset the password of asha" }));
+      await user.click(screen.getByRole("button", { name: "Reset password" }));
+      const dialog = await screen.findByRole("dialog", { name: "New temporary password for Asha Rao" });
+      expect((within(dialog).getByLabelText("Temporary password") as HTMLInputElement).value).toBe(password);
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    }
+    expect(resets()).toBe(2);
+  });
+
+  it("marks a temporary password that has expired", async () => {
+    server({ "GET /users": json({ users: [{ ...ASHA, temporary_password_expires_at: "2026-01-01T00:00:00Z" }, LEAD] }) });
+    render(<UsersPage active currentUsername="lead" />);
+    expect(await screen.findByText("Temporary password expired: reset it")).toBeTruthy();
+    expect(within(rowOf("lead")).queryByText(/Temporary password/)).toBeNull();
   });
 
   it("says when the list can't be loaded", async () => {
@@ -171,13 +201,5 @@ describe("UsersPage", () => {
     expect(api.calls).toHaveLength(0);
     rerender(<UsersPage active currentUsername="lead" />);
     await waitFor(() => expect(api.calls).toHaveLength(1));
-  });
-});
-
-describe("generatePassword", () => {
-  it("makes 18 characters from an unambiguous alphabet, different each time", () => {
-    const passwords = new Set(Array.from({ length: 20 }, generatePassword));
-    expect(passwords.size).toBe(20);
-    for (const password of passwords) expect(password).toMatch(/^[a-km-np-zA-HJ-NP-Z2-9]{18}$/);
   });
 });

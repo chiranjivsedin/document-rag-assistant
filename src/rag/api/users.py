@@ -1,7 +1,8 @@
-"""User management for administrators: GET/POST /users, PATCH /users/{id}, PUT /users/{id}/password.
+"""User management for administrators: GET/POST /users, PATCH /users/{id}, POST /users/{id}/temporary-password.
 
 Only administrators reach these (rag.api.auth.require_role: /users is not in USER_ROUTES). The rules are in
-rag.auth.manage; here they become HTTP answers. Passwords are never returned, echoed or logged.
+rag.auth.manage; here they become HTTP answers. A new user's or a reset temporary password is in that one answer (marked not to be
+cached) and nowhere else: it is never logged, and only its hash is stored.
 """
 
 import logging
@@ -15,14 +16,13 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from rag.api.auth import current_user
 from rag.api.errors import backend_failure
 from rag.api.schemas import ErrorResponse
-from rag.auth.manage import OwnAccount, UserAdmin, UserNotFound
+from rag.auth.manage import OwnAccount, OwnPassword, UserAdmin, UserNotFound
 from rag.auth.store import LastAdmin, User, UserExists
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 NOT_FOUND = "No such user."
-Password = Annotated[str, StringConstraints(min_length=1, max_length=1024)]
 
 
 class UserBody(BaseModel):
@@ -33,10 +33,16 @@ class UserBody(BaseModel):
     active: bool
     created_at: datetime | None
     last_login_at: datetime | None
+    temporary_password_expires_at: datetime | None  # null once the user has chosen their own password
 
 
 class UserListResponse(BaseModel):
     users: list[UserBody]
+
+
+class TemporaryPassword(BaseModel):
+    user: UserBody
+    temporary_password: str  # shown once, to hand over privately
 
 
 class NewUser(BaseModel):
@@ -44,7 +50,6 @@ class NewUser(BaseModel):
     username: Annotated[str, StringConstraints(min_length=1, max_length=64)]
     display_name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     role: Literal["user", "admin"]
-    password: Password
 
 
 class UserChange(BaseModel):
@@ -60,14 +65,10 @@ class UserChange(BaseModel):
         return self
 
 
-class NewPassword(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    password: Password
-
-
 def user_body(user: User) -> UserBody:
     return UserBody(id=user.id, username=user.username, display_name=user.display_name, role=user.role,
-                    active=user.active, created_at=user.created_at, last_login_at=user.last_login_at)
+                    active=user.active, created_at=user.created_at, last_login_at=user.last_login_at,
+                    temporary_password_expires_at=user.temporary_password_expires_at)
 
 
 def call(action: Callable[[], T]) -> T:
@@ -76,9 +77,9 @@ def call(action: Callable[[], T]) -> T:
         return action()
     except UserNotFound:
         raise HTTPException(status_code=404, detail=NOT_FOUND) from None
-    except (UserExists, OwnAccount, LastAdmin) as error:
+    except (UserExists, OwnAccount, OwnPassword, LastAdmin) as error:
         raise HTTPException(status_code=409, detail=str(error)) from None
-    except ValueError as error:  # InvalidUser, WeakPassword: the message says what to fix
+    except ValueError as error:  # InvalidUser: the message says what to fix
         raise HTTPException(status_code=422, detail=str(error)) from None
     except Exception as error:
         failure = backend_failure(error)
@@ -96,13 +97,15 @@ def user_routes(get_admin: Callable[[], UserAdmin]) -> APIRouter:
         """Every user, active ones first."""
         return UserListResponse(users=[user_body(u) for u in call(lambda: get_admin().list())])
 
-    @router.post("", status_code=201, response_model=UserBody,
+    @router.post("", status_code=201, response_model=TemporaryPassword,
                  responses={**errors, 409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}})
-    def add_user(body: NewUser, request: Request) -> UserBody:
-        """Add a user with a first password (at least 12 characters), to be given to them privately."""
-        user = call(lambda: get_admin().add(body.username, body.display_name, body.role, body.password))
+    def add_user(body: NewUser, request: Request, response: Response) -> TemporaryPassword:
+        """Add a user. The answer has their temporary password, this once: give it to them privately. They must choose
+        their own at the first sign-in, within 3 days."""
+        user, password = call(lambda: get_admin().add(body.username, body.display_name, body.role))
+        response.headers["Cache-Control"] = "no-store"
         logger.info("%s added user %s (%s)", actor(request).username, user.username, user.role)
-        return user_body(user)
+        return TemporaryPassword(user=user_body(user), temporary_password=password)
 
     @router.patch("/{user_id}", response_model=UserBody,
                   responses={**errors, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}})
@@ -115,13 +118,16 @@ def user_routes(get_admin: Callable[[], UserAdmin]) -> APIRouter:
                     body.model_dump(exclude_none=True, exclude={"display_name"}) or "display name")
         return user_body(user)
 
-    @router.put("/{user_id}/password", status_code=204,
-                responses={**errors, 404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}})
-    def set_password(user_id: int, body: NewPassword, request: Request) -> Response:
-        """Set a new password for a user (e.g. a forgotten one). Their sessions end: they sign in with the new one."""
-        call(lambda: get_admin().set_password(user_id, body.password))
-        logger.info("%s set a new password for user id %s", actor(request).username, user_id)
-        return Response(status_code=204)
+    @router.post("/{user_id}/temporary-password", response_model=TemporaryPassword,
+                 responses={**errors, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}})
+    def reset_password(user_id: int, request: Request, response: Response) -> TemporaryPassword:
+        """Replace a user's password (e.g. a forgotten one) by a new temporary one, given in this answer only. The
+        previous one stops working at once and their sessions end. Not for your own: PUT /auth/password."""
+        by = actor(request)
+        user, password = call(lambda: get_admin().reset_password(by, user_id))
+        response.headers["Cache-Control"] = "no-store"
+        logger.info("%s reset the password of %s", by.username, user.username)
+        return TemporaryPassword(user=user_body(user), temporary_password=password)
 
     return router
 

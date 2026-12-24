@@ -1,18 +1,27 @@
 """Managing users: what an administrator does on the Users page, and a user changing their own password.
 
 The rules live here, not in the API, so the endpoints stay thin:
-- a new user's password, and every new password, must pass rag.auth.passwords.check_password;
+- an administrator never chooses or learns a user's password: adding a user, or resetting a password, makes a random
+  temporary one, returned once and stored only as a hash. It works for TEMPORARY_PASSWORD_LIFETIME and only to choose
+  a new password (rag.api.auth refuses everything else until then); a reset replaces the previous one at once;
+- a password a user chooses must pass rag.auth.passwords.check_password;
 - an administrator can't take away their own admin role or disable their own account (they would lock themselves
   out mid-change); the store separately refuses any change that leaves no active administrator (LastAdmin);
-- a password set by an administrator ends all of that user's sessions; a user changing their own password keeps
+- a reset ends all of that user's sessions; a user changing their own password keeps
   only the session they changed it from, so a stolen session elsewhere stops working.
 """
 
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from rag.auth.passwords import check_password, hash_password, verify_password
+from rag.auth.passwords import check_password, generate_temporary_password, hash_password, verify_password
 from rag.auth.sessions import token_hash
 from rag.auth.store import User, check_username
+
+
+TEMPORARY_PASSWORD_LIFETIME = timedelta(days=3)
 
 
 class UserNotFound(Exception):
@@ -25,6 +34,13 @@ class OwnAccount(Exception):
     def __init__(self):
         super().__init__("You can't remove your own administrator role or disable your own account. "
                          "Ask another administrator.")
+
+
+class OwnPassword(Exception):
+    """An administrator tried to reset their own password: it would sign them out before they could read it."""
+
+    def __init__(self):
+        super().__init__("Use Change password in the account menu for your own password.")
 
 
 class WrongCurrentPassword(Exception):
@@ -40,27 +56,31 @@ class SamePassword(ValueError):
 class ManagedUsers(Protocol):
     """What managing users needs from rag.auth.store.UserStore (the tests use an in-memory one)."""
 
-    def add_user(self, username: str, display_name: str, role: str, password_hash: str) -> User: ...
+    def add_user(self, username: str, display_name: str, role: str, password_hash: str,
+                 temporary_until: datetime | None = None) -> User: ...
     def get_user_by_id(self, user_id: int) -> User | None: ...
     def list_users(self) -> list[User]: ...
     def update_user(self, user_id: int, *, display_name: str | None = None, role: str | None = None,
                     active: bool | None = None) -> User | None: ...
-    def replace_password(self, user_id: int, password_hash: str, keep_session: str | None = None) -> bool: ...
+    def replace_password(self, user_id: int, password_hash: str, keep_session: str | None = None,
+                         temporary_until: datetime | None = None, old_hash: str | None = None) -> bool: ...
 
 
 class UserAdmin:
-    def __init__(self, users: ManagedUsers):
+    def __init__(self, users: ManagedUsers, now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)):
         self.users = users
+        self.now = now
 
     def list(self) -> list[User]:
         return self.users.list_users()
 
-    def add(self, username: str, display_name: str, role: str, password: str) -> User:
-        """A new active user. InvalidUser / WeakPassword (both ValueError) say what can't be used; UserExists if the
-        username is taken."""
-        name = check_username(username)
-        check_password(password, name)
-        return self.users.add_user(name, display_name, role, hash_password(password))
+    def add(self, username: str, display_name: str, role: str) -> tuple[User, str]:
+        """A new active user and their temporary password (the only time it is available). InvalidUser (a ValueError)
+        says what can't be used; UserExists if the username is taken."""
+        password = generate_temporary_password()
+        user = self.users.add_user(check_username(username), display_name, role, hash_password(password),
+                                   temporary_until=self.now() + TEMPORARY_PASSWORD_LIFETIME)
+        return user, password
 
     def change(self, actor: User, user_id: int, *, display_name: str | None = None, role: str | None = None,
                active: bool | None = None) -> User:
@@ -72,22 +92,29 @@ class UserAdmin:
             raise UserNotFound()
         return user
 
-    def set_password(self, user_id: int, password: str) -> None:
-        """An administrator sets a new password (e.g. a forgotten one): every session of that user ends."""
+    def reset_password(self, actor: User, user_id: int) -> tuple[User, str]:
+        """A new temporary password for a user (e.g. a forgotten one), returned once. Their previous password,
+        temporary or not, stops working and every session of theirs ends."""
+        if user_id == actor.id:
+            raise OwnPassword()
         user = self.users.get_user_by_id(user_id)
         if user is None:
             raise UserNotFound()
-        check_password(password, user.username)
-        if not self.users.replace_password(user_id, hash_password(password)):
+        password = generate_temporary_password()
+        until = self.now() + TEMPORARY_PASSWORD_LIFETIME
+        if not self.users.replace_password(user_id, hash_password(password), temporary_until=until):
             raise UserNotFound()
+        return replace(user, temporary_password_expires_at=until), password
 
     def change_own_password(self, user: User, current: str, new: str, session_token: str | None) -> None:
-        """The signed-in user changes their password: the current one must be right; other sessions end."""
+        """The signed-in user changes their password: the current one must be right; other sessions end. This
+        also replaces a temporary password by the user's own."""
         if not verify_password(user.password_hash, current):
             raise WrongCurrentPassword()
         if new == current:
             raise SamePassword()
         check_password(new, user.username)
         keep = token_hash(session_token) if session_token else None
-        if not self.users.replace_password(user.id, hash_password(new), keep_session=keep):
-            raise UserNotFound()
+        if not self.users.replace_password(user.id, hash_password(new), keep_session=keep,
+                                           old_hash=user.password_hash):
+            raise WrongCurrentPassword()  # an administrator reset it at the same moment: the reset stands

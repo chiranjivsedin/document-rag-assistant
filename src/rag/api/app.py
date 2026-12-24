@@ -369,7 +369,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         return _job_body(job)
 
     def get_user_admin() -> UserAdmin:
-        return UserAdmin(get_auth().users)
+        auth = get_auth()
+        return UserAdmin(auth.users, now=auth.now)
 
     app.include_router(auth_routes(settings, get_auth, get_user_admin))
     app.include_router(user_routes(get_user_admin))

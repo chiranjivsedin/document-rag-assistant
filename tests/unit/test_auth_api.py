@@ -164,7 +164,8 @@ def test_health_signed_in_gives_the_details(client, checks):
 def test_sign_in_sets_a_protected_session_cookie(client, users):
     response = sign_in(client)
     assert response.status_code == 200
-    assert response.json() == {"username": "asha", "display_name": "Asha Rao", "role": "user"}
+    assert response.json() == {"username": "asha", "display_name": "Asha Rao", "role": "user",
+                               "must_change_password": False}
     cookie = response.headers["set-cookie"]
     assert cookie.startswith(f"{SESSION_COOKIE}=")
     for flag in ("HttpOnly", "Secure", "SameSite=strict", "Path=/", "Max-Age=28800"):
@@ -176,7 +177,8 @@ def test_sign_in_sets_a_protected_session_cookie(client, users):
 
 def test_signed_in_requests_reach_the_endpoints(client):
     sign_in(client)
-    assert client.get("/auth/me").json() == {"username": "asha", "display_name": "Asha Rao", "role": "user"}
+    assert client.get("/auth/me").json() == {"username": "asha", "display_name": "Asha Rao", "role": "user",
+                               "must_change_password": False}
     # The interactive API docs are for administrators: an ordinary user gets 403.
     assert client.get("/openapi.json").status_code == 403
     assert client.get("/docs").status_code == 403

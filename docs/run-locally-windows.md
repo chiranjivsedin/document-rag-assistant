@@ -196,7 +196,7 @@ npm run dev
   - **Delete** asks for confirmation, then removes the file, its passages and its record.
   - **Index pending documents** starts indexing by hand, for example after Ollama was down.
 - **Tags** (administrators): the tag lists. Add categories and values, rename, retire or delete them. Ordinary users only see the values in the filters.
-- **Users** (administrators): add users, change a role, disable or enable someone (which signs them out at once), set a new password. Everyone can change their own password with **Change password** under their name.
+- **Users** (administrators): add users, change a role, disable or enable someone (which signs them out at once), reset a password. Adding or resetting shows a temporary password **once**: copy it and pass it on privately. It works for 3 days, and the person must choose their own password when they first sign in with it. Everyone can change their own password with **Change password** under their name.
 - **Ingestion:** the same indexing as step 6, with progress and results. In Chat, the example questions follow the chosen Version.
 - Press **Ctrl+C** in this window to stop the web app.
 

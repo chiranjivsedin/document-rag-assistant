@@ -11,8 +11,9 @@ from datetime import datetime, timedelta, timezone
 import psycopg
 import pytest
 
+from rag.auth.manage import UserAdmin, WrongCurrentPassword
 from rag.auth.passwords import hash_password
-from rag.auth.sessions import Authenticator, token_hash
+from rag.auth.sessions import Authenticator, TemporaryPasswordExpired, token_hash
 from rag.auth.store import InvalidUser, LastAdmin, UserExists, UserStore
 
 pytestmark = pytest.mark.integration
@@ -169,3 +170,46 @@ def test_replacing_a_password_ends_the_sessions_except_the_one_kept(store):
     with psycopg.connect(store.database_url) as conn:
         assert conn.execute(f"SELECT count(*) FROM {PREFIX}sessions").fetchone()[0] == 0
     assert store.replace_password(999, hash_password("a new password 3")) is False
+
+
+def test_a_temporary_password_from_creation_to_the_users_own(store):
+    clock = [NOW]
+    auth = Authenticator(store, session_hours=8, now=lambda: clock[0])
+    manager = UserAdmin(store, now=lambda: clock[0])
+    lead = store.add_user("lead", "Team Lead", "admin", hash_password(PASSWORD))
+    user, first = manager.add("asha", "Asha", "user")
+    assert user.temporary_password_expires_at == NOW + timedelta(days=3)
+    with psycopg.connect(store.database_url) as conn:
+        row = conn.execute(f"SELECT u::text FROM {PREFIX}users u WHERE id = %s", (user.id,)).fetchone()[0]
+    assert first not in row and "$argon2id$" in row
+
+    _, second = manager.reset_password(lead, user.id)
+    assert auth.sign_in("asha", first) is None
+    signed_in, token = auth.sign_in("asha", second)
+    assert signed_in.must_change_password and auth.user_for(token).must_change_password
+    clock[0] = NOW + timedelta(days=3)
+    assert auth.user_for(token) is None
+    with pytest.raises(TemporaryPasswordExpired):
+        auth.sign_in("asha", second)
+
+    _, third = manager.reset_password(lead, user.id)
+    signed_in, token = auth.sign_in("asha", third)
+    manager.change_own_password(signed_in, third, "asha's own password", token)
+    assert auth.user_for(token).must_change_password is False
+    assert auth.sign_in("asha", third) is None
+    clock[0] += timedelta(days=30)
+    assert auth.sign_in("asha", "asha's own password") is not None
+    with pytest.raises(WrongCurrentPassword):  # checked against a password that was replaced meanwhile
+        manager.change_own_password(signed_in, third, "a late change 123", None)
+    stale = store.get_user("asha").password_hash
+    store.set_password_hash(user.id, "$argon2id$late-rehash", signed_in.password_hash)
+    assert store.get_user("asha").password_hash == stale
+
+
+def test_a_users_table_from_before_temporary_passwords_is_upgraded(store):
+    store.add_user("asha", "Asha", "user", hash_password(PASSWORD))
+    with psycopg.connect(store.database_url) as conn:
+        conn.execute(f"ALTER TABLE {PREFIX}users DROP COLUMN temporary_password_expires_at")
+    store.create_tables()
+    assert store.get_user("asha").must_change_password is False
+    assert Authenticator(store, now=lambda: NOW).sign_in("asha", PASSWORD) is not None
