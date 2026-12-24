@@ -99,16 +99,12 @@ export function DocumentsPage({
 
   return (
     <div className="page library-page">
-      <section className="hero-card hero-compact">
-        <div>
-          <h2>Document library</h2>
-          <p>
-            {canManage
-              ? "The documents the assistant answers from. Upload a file to add it, or put files in the server's " +
-                "documents folder: they appear here after the next indexing run."
-              : "The documents the assistant answers from. Open one to read the passage an answer cites."}
-          </p>
-        </div>
+      <section className="page-intro" aria-label="About this page">
+        <p>
+          {canManage
+            ? "Upload a file here, or add it to the server's documents folder and run indexing."
+            : "Answers come from these documents. Open one to read a passage in full."}
+        </p>
         {canManage && state.kind === "loaded" && (
           <dl className="library-counts" aria-label="Library summary">
             <div>

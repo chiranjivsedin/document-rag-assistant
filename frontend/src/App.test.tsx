@@ -287,6 +287,7 @@ describe("App: roles", () => {
     vi.stubGlobal("fetch", signedIn(async (url) => (url === "/chat" ? Response.json(ANSWER) : answer(url)), READER));
     await renderApp();
     expect(screen.queryByRole("button", { name: "Answer settings" })).toBeNull();
+    expect(screen.queryByTitle("Chat model answering your questions")).toBeNull();
     await askQuestion(userEvent.setup(), "Q?");
     const [, init] = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => url === "/chat")!;
     expect(JSON.parse(String(init?.body))).toEqual({ question: "Q?", k: 3 });

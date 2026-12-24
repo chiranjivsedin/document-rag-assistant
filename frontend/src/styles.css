@@ -1544,6 +1544,16 @@ textarea {
   color: var(--on-accent);
 }
 
+/* Large enough to tap. */
+@media (pointer: coarse), (max-width: 700px) {
+  .cite {
+    min-width: 24px;
+    height: 24px;
+    font-size: 12px;
+    vertical-align: middle;
+  }
+}
+
 .cite-bracket {
   display: none;
 }
@@ -1716,6 +1726,22 @@ textarea {
   justify-content: space-between;
   flex-wrap: wrap;
   padding: 24px 26px;
+}
+
+/* One line on what a page is for (its name is in the top bar), with the library's counts beside it. */
+.page-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 28px;
+}
+
+.page-intro p {
+  flex: 1 1 320px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
 }
 
 .hero-art {
@@ -2551,6 +2577,26 @@ textarea {
     flex-direction: column;
     align-items: flex-start;
     padding: 22px;
+  }
+}
+
+/* A row's buttons on one line where they fit: the administrators' Documents table is the widest. (At 1150px and
+   below, rows become blocks.) */
+@media (min-width: 1151px) {
+  .tags-page .doc-actions,
+  .users-page .doc-actions {
+    flex-wrap: nowrap;
+  }
+
+  .doc-actions .button,
+  .users-page td time {
+    white-space: nowrap;
+  }
+}
+
+@media (min-width: 1300px) {
+  .doc-actions {
+    flex-wrap: nowrap;
   }
 }
 

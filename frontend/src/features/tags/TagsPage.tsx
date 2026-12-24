@@ -237,14 +237,11 @@ export function TagsPage({ canEdit = false }: { canEdit?: boolean }) {
 
   return (
     <div className="page tags-page">
-      <section className="hero-card hero-compact">
-        <div>
-          <h2>Tag lists</h2>
-          <p>
-            Every tag a document carries comes from these lists, so the same thing is always spelled the same way.
-            Retire a value to stop its new use (documents keep it); only a value nothing uses can be deleted.
-          </p>
-        </div>
+      <section className="page-intro" aria-label="About this page">
+        <p>
+          Documents are tagged from these lists. Retire a value to stop its new use (documents keep it); only a value
+          nothing uses can be deleted.
+        </p>
       </section>
 
       <div aria-live="polite">

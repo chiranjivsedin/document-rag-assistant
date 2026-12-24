@@ -164,7 +164,7 @@ describe("ChatPage: asking", () => {
     expect(scopeChips()).toEqual(["all documents", "top 3"]);
   });
 
-  it("shows the number of passages and their distances to administrators only", async () => {
+  it("shows the number of passages, their distances and the model to administrators only", async () => {
     answer(ANSWERED);
     const { unmount } = render(<ChatPage />, { wrapper });
     await ask("Q?");
@@ -178,6 +178,8 @@ describe("ChatPage: asking", () => {
     await userEvent.click((await screen.findAllByRole("button", { name: "Show source 1" }))[0]);
     expect(scopeChips()).toEqual(["all documents"]);
     expect(screen.queryByText(/^distance /)).toBeNull();
+    expect(screen.getByText("Answered in 18.4 s")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("gemma3");
     expect(screen.getByText("version 1.0")).toBeTruthy(); // where the passage is from stays
   });
 
@@ -482,8 +484,17 @@ describe("ChatPage: citations and sources", () => {
     render(<ChatPage />, { wrapper });
     await ask("Unrelated?", { version: "9.9" });
     expect(await screen.findByText("No answer found in the documents.")).toBeTruthy();
-    expect(screen.getByText(/remove the product or version filter/)).toBeTruthy();
+    expect(screen.queryByText(NO_ANSWER)).toBeNull(); // the title already says it
+    expect(screen.getByText(/remove a filter, or check that the documents for that version are indexed/)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Sources" })).toBeNull();
+  });
+
+  it("tells an ordinary user only what they can do about it", async () => {
+    answer({ answer: NO_ANSWER, no_answer: true, sources: [], model: "gemma3:4b", elapsed_ms: 900 });
+    render(<ChatPage showTechnical={false} />, { wrapper });
+    await ask("Unrelated?");
+    expect(await screen.findByText("Try different wording, or remove a filter.")).toBeTruthy();
+    expect(screen.queryByText(/^Answered/)).toBeNull();
   });
 });
 

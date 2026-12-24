@@ -260,7 +260,7 @@ function AppShell({ user }: { user: CurrentUser }) {
             <MenuIcon />
           </button>
           <h1>{tab.label}</h1>
-          {model && (
+          {isAdmin && model && (
             <span className="model-chip" title="Chat model answering your questions">
               <span className="model-dot" aria-hidden="true" />
               {model}

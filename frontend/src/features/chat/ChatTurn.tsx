@@ -9,6 +9,9 @@ import { answerBlocks } from "./answerBlocks";
 import { citedNumbers, splitCitations, type AnswerPart } from "./citations";
 import { previewElementId, revealSource, SourceList } from "./SourceList";
 
+/** The server's fixed reply (NO_ANSWER in src/rag/generation/prompts.py): the box's title already says it. */
+const NO_ANSWER = "I don't know based on the available documents.";
+
 export type Turn = { id: number; request: ChatRequest; startedAt: number } & (
   | { status: "waiting" }
   | { status: "answered"; response: ChatResponse }
@@ -22,7 +25,7 @@ interface Props {
   onCancel: () => void;
   onRetry: (request: ChatRequest) => void;
   canRetry: boolean;
-  showTechnical?: boolean; // the number of passages and their distances (administrators)
+  showTechnical?: boolean; // the number of passages, their distances and the model's name (administrators)
 }
 
 /** The search scope a question was asked with, as chips, with the master lists' labels. A version comparison uses
@@ -196,8 +199,8 @@ function Answer({ turnId, response, versionChosen, showTechnical }: {
   const seconds = (response.elapsed_ms / 1000).toFixed(1);
   const meta =
     response.model_used === false
-      ? `From the prepared release-note changes (no model call) in ${seconds} s`
-      : `Answered by ${response.model} in ${seconds} s`;
+      ? `From the prepared release-note changes${showTechnical ? " (no model call)" : ""} in ${seconds} s`
+      : `Answered ${showTechnical ? `by ${response.model} ` : ""}in ${seconds} s`;
 
   if (response.no_answer) {
     return (
@@ -207,12 +210,13 @@ function Answer({ turnId, response, versionChosen, showTechnical }: {
           <p className="answer-title">No answer found in the documents.</p>
         </div>
         <SearchedFor question={response.standalone_question} />
-        <p>{response.answer}</p>
+        {response.answer.trim() !== NO_ANSWER && <p>{response.answer}</p>}
         <p className="hint">
-          Try different wording, remove the product or version filter, or check that the documents for that version
-          are indexed.
+          {showTechnical
+            ? "Try different wording, remove a filter, or check that the documents for that version are indexed."
+            : "Try different wording, or remove a filter."}
         </p>
-        <p className="answer-meta">{meta}</p>
+        {showTechnical && <p className="answer-meta">{meta}</p>}
       </div>
     );
   }

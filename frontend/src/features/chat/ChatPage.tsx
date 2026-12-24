@@ -85,7 +85,7 @@ export interface HistoryItem {
 
 interface Props {
   onHistoryChange?: (items: HistoryItem[]) => void;
-  showTechnical?: boolean; // administrators: the gear (passages per answer), and the "top 3" and "distance" labels
+  showTechnical?: boolean; // administrators: the gear (passages per answer), "top 3", "distance" and the model's name
   unavailable?: boolean; // the last health check failed: questions can be written but not sent
   checking?: boolean; // a health check is running
   onUnavailable?: () => void; // a question failed because a service is down, or "Check again": check the services

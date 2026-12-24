@@ -275,14 +275,11 @@ export function UsersPage({ active, currentUsername }: { active: boolean; curren
 
   return (
     <div className="page users-page">
-      <section className="hero-card hero-compact">
-        <div>
-          <h2>Users</h2>
-          <p>
-            Everyone who can sign in. Users ask questions and read documents; administrators also manage documents,
-            tags and users. Disable someone to end their access at once.
-          </p>
-        </div>
+      <section className="page-intro" aria-label="About this page">
+        <p>
+          Users ask questions and read documents. Administrators also manage documents, tags and users. Disabling
+          someone signs them out at once.
+        </p>
       </section>
 
       <AddUserForm
