@@ -178,6 +178,8 @@ function AppShell({ user }: { user: CurrentUser }) {
     chat: (
       <ChatPage
         key={chatSession}
+        unavailable={health.state.kind === "unavailable" || health.state.kind === "error"}
+        checking={health.checking}
         onHistoryChange={setHistory}
         onUnavailable={health.recheck}
         onAnswered={health.recheckIfDown}

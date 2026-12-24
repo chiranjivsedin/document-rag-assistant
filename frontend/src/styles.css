@@ -1195,6 +1195,22 @@ textarea {
   box-shadow: none;
 }
 
+/* Why the send button is off during an outage. */
+.sending-off {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 8px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sending-off p {
+  margin: 0;
+}
+
 /* The AI notice under the question box: quiet, but never hidden. */
 .ai-notice {
   margin: 0;

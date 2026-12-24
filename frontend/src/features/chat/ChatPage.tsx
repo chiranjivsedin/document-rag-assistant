@@ -85,7 +85,9 @@ export interface HistoryItem {
 
 interface Props {
   onHistoryChange?: (items: HistoryItem[]) => void;
-  onUnavailable?: () => void; // a question failed because a service is down
+  unavailable?: boolean; // the last health check failed: questions can be written but not sent
+  checking?: boolean; // a health check is running
+  onUnavailable?: () => void; // a question failed because a service is down, or "Check again": check the services
   onAnswered?: () => void;
 }
 
@@ -101,7 +103,7 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
 }
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
-export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) {
+export function ChatPage({ onHistoryChange, unavailable = false, checking = false, onUnavailable, onAnswered }: Props) {
   const [question, setQuestion] = useState("");
   const [filters, setFilters] = useState<FilterSelection>({}); // category key -> chosen codes; kept for the session
   const tags = useTags();
@@ -160,7 +162,7 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
 
   function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (waiting) return;
+    if (waiting || unavailable) return; // Enter gets here too; what was typed stays
     const text = question.trim();
     const topK = Number(k);
     if (!text) {
@@ -231,7 +233,7 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
           onKeyDown={onQuestionKeyDown}
           maxLength={MAX_QUESTION}
           rows={1}
-          placeholder={turns.length ? "Ask a follow-up question…" : "Ask a question about your documents…"}
+          placeholder={turns.length ? "Ask a follow-up question…" : "Ask about your documents…"}
         />
         <div className="composer-row">
           <FilterChips
@@ -263,7 +265,8 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
             className="send"
             aria-label="Ask"
             title="Ask (Enter). Shift+Enter starts a new line."
-            disabled={waiting || !question.trim()}
+            aria-describedby={unavailable ? "sending-off" : undefined}
+            disabled={waiting || unavailable || !question.trim()}
           >
             <ArrowUpIcon />
           </button>
@@ -275,6 +278,22 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
           <AlertIcon />
           <span className="banner-body">{formError}</span>
         </p>
+      )}
+      {unavailable && (
+        <div className="sending-off">
+          <p id="sending-off">You can't send questions while answers are unavailable. What you type stays here.</p>
+          {/* In a conversation the notice at the top of the page, with the same button, may be out of view. */}
+          {turns.length > 0 && (
+            <button
+              type="button"
+              className="button button-ghost"
+              aria-disabled={checking}
+              onClick={() => !checking && onUnavailable?.()}
+            >
+              {checking ? "Checking…" : "Check again"}
+            </button>
+          )}
+        </div>
       )}
       {/* Always shown, on every screen size. */}
       <p className="ai-notice">
@@ -318,7 +337,7 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
             categories={tags.categories}
             onCancel={() => controller.current?.abort()}
             onRetry={(request) => void send(request)}
-            canRetry={!waiting}
+            canRetry={!waiting && !unavailable}
           />
         ))}
       </div>

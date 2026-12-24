@@ -126,7 +126,7 @@ describe("App: a service stops while the app is open", () => {
     return state;
   }
 
-  it("a failed question brings up the notice, and the next answer clears it", async () => {
+  it("a failed question brings up the notice and stops sending until services are back", async () => {
     const state = outage(ME);
     await renderApp();
     await screen.findByTitle("Chat model answering your questions"); // the first check said all is well
@@ -138,9 +138,24 @@ describe("App: a service stops while the app is open", () => {
     await user.click(await screen.findByRole("button", { name: "Show details" }));
     expect(screen.getByText(REASON)).toBeTruthy();
 
+    // Known to be down: the next question can be written, but neither the button, Enter nor "Ask again" sends it.
+    const chats = () => vi.mocked(globalThis.fetch).mock.calls.filter(([url]) => url === "/chat").length;
+    const ask = screen.getByRole("button", { name: "Ask" }) as HTMLButtonElement;
+    await user.type(screen.getByLabelText("Question"), "Again?{Enter}");
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("Again?");
+    expect(ask.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Ask again" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/You can't send questions while answers are unavailable/)).toBeTruthy();
+    expect(chats()).toBe(1);
+
     state.down = false;
-    await askQuestion(user, "Again?");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Show details" })).toBeNull());
+    await user.click(within(screen.getByRole("tabpanel")).getByRole("button", { name: "Check again" }));
+    await waitFor(() => expect(ask.disabled).toBe(false));
+    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+    expect(screen.queryByText(/You can't send questions/)).toBeNull();
+    await user.click(ask); // what was typed is still there
+    expect(await screen.findAllByText(/Kept answer/)).toBeTruthy();
+    expect(chats()).toBe(2);
   });
 
   it("an ordinary user never sees the technical reason", async () => {
