@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -277,6 +277,19 @@ describe("App: roles", () => {
     expect(labels("Manage")).toEqual(["Tags", "Indexing", "Users"]);
     expect(screen.getByRole("heading", { name: "Manage" })).toBeTruthy();
     expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(["tags", "ingestion", "users"]);
+  });
+
+  it("only an administrator sees the answer settings; an ordinary user asks with the default", async () => {
+    await renderApp();
+    expect(screen.getByRole("button", { name: "Answer settings" })).toBeTruthy();
+    cleanup();
+
+    vi.stubGlobal("fetch", signedIn(async (url) => (url === "/chat" ? Response.json(ANSWER) : answer(url)), READER));
+    await renderApp();
+    expect(screen.queryByRole("button", { name: "Answer settings" })).toBeNull();
+    await askQuestion(userEvent.setup(), "Q?");
+    const [, init] = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => url === "/chat")!;
+    expect(JSON.parse(String(init?.body))).toEqual({ question: "Q?", k: 3 });
   });
 
   it("an ordinary user who opens an administrator tab by its address gets Chat", async () => {

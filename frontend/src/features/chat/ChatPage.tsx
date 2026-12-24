@@ -85,6 +85,7 @@ export interface HistoryItem {
 
 interface Props {
   onHistoryChange?: (items: HistoryItem[]) => void;
+  showSettings?: boolean; // the gear: how many passages an answer uses (administrators; everyone else gets the default)
   unavailable?: boolean; // the last health check failed: questions can be written but not sent
   checking?: boolean; // a health check is running
   onUnavailable?: () => void; // a question failed because a service is down, or "Check again": check the services
@@ -103,7 +104,14 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
 }
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
-export function ChatPage({ onHistoryChange, unavailable = false, checking = false, onUnavailable, onAnswered }: Props) {
+export function ChatPage({
+  showSettings = true,
+  onHistoryChange,
+  unavailable = false,
+  checking = false,
+  onUnavailable,
+  onAnswered,
+}: Props) {
   const [question, setQuestion] = useState("");
   const [filters, setFilters] = useState<FilterSelection>({}); // category key -> chosen codes; kept for the session
   const tags = useTags();
@@ -242,7 +250,7 @@ export function ChatPage({ onHistoryChange, unavailable = false, checking = fals
             onChange={changeFilters}
             alwaysShown={ALWAYS_SHOWN}
             includeRetired
-            settings={
+            settings={showSettings && (
               <>
                 <label className="settings-field">
                   <span>Passages</span>
@@ -258,7 +266,7 @@ export function ChatPage({ onHistoryChange, unavailable = false, checking = fals
                 </label>
                 <p className="hint">How many passages the answer is based on (1–20).</p>
               </>
-            }
+            )}
           />
           <button
             type="submit"
