@@ -665,7 +665,7 @@ describe("ChatPage, the version hint", () => {
 
 describe("ChatPage, the AI notice", () => {
   const NOTICE =
-    "Answers are written by AI from your indexed documents and can be wrong. Open the cited passage before you rely on one.";
+    "AI answers can be wrong. Check the cited passage before you rely on one.";
 
   it("is shown under the question box before anything is asked", () => {
     render(<ChatPage />, { wrapper });

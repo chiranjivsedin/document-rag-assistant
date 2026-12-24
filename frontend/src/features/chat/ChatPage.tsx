@@ -222,7 +222,13 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
               </>
             }
           />
-          <button type="submit" className="send" aria-label="Ask" disabled={waiting || !question.trim()}>
+          <button
+            type="submit"
+            className="send"
+            aria-label="Ask"
+            title="Ask (Enter). Shift+Enter starts a new line."
+            disabled={waiting || !question.trim()}
+          >
             <ArrowUpIcon />
           </button>
         </div>
@@ -234,13 +240,9 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
           <span className="banner-body">{formError}</span>
         </p>
       )}
-      {/* Always shown, also on narrow screens where the keyboard tip below is hidden. */}
+      {/* Always shown, on every screen size. */}
       <p className="ai-notice">
-        Answers are written by AI from your indexed documents and can be wrong. Open the cited passage before you rely
-        on one.
-      </p>
-      <p className="composer-note">
-        <kbd>Enter</kbd> to send, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.
+        AI answers can be wrong. Check the cited passage before you rely on one.
       </p>
     </div>
   );

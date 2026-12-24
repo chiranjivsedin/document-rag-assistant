@@ -143,18 +143,6 @@ a {
   text-underline-offset: 2px;
 }
 
-kbd {
-  font-family: var(--font);
-  font-size: 11px;
-  font-weight: 600;
-  padding: 1px 5px;
-  border-radius: 5px;
-  border: 1px solid var(--border-strong);
-  border-bottom-width: 2px;
-  background: var(--surface);
-  color: var(--text-2);
-}
-
 button {
   font: inherit;
   color: inherit;
@@ -663,6 +651,12 @@ textarea {
   justify-content: center;
   gap: 32px;
   padding-bottom: 72px; /* sit slightly above centre: optically balanced with the headline leading */
+}
+
+/* With the outage notice above it (48px and its margin), so the page doesn't scroll for empty space. */
+.content:has(> .banner) .chat-home {
+  min-height: calc(100vh - 56px - 56px - 70px);
+  padding-bottom: 8px;
 }
 
 .home-hero {
@@ -1199,12 +1193,6 @@ textarea {
   background: var(--surface-3);
   color: var(--text-3);
   box-shadow: none;
-}
-
-.composer-note {
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-3);
 }
 
 /* The AI notice under the question box: quiet, but never hidden. */
@@ -2505,10 +2493,6 @@ textarea {
 
   .suggestions {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .composer-note {
-    display: none;
   }
 
   .turn-question {
