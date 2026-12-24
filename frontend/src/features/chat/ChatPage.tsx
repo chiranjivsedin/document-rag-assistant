@@ -8,35 +8,66 @@ import {
   MAX_HISTORY_TURNS,
   type ChatRequest,
   type HistoryTurn,
+  type TagCategory,
 } from "../../api/types";
 import { describeError, isUnavailable, type ErrorText } from "../../components/ErrorMessage";
 import { FilterChips, type FilterSelection } from "../../components/FilterChips";
 import { AlertIcon, ArrowUpIcon, IndexIcon, SparkIcon, TagIcon } from "../../components/Icons";
-import { useTags } from "../tags/useTags";
+import { activeValues, findCategory, labelFor, useTags } from "../tags/useTags";
 import { ChatTurn, turnElementId, type Turn } from "./ChatTurn";
 
 const MAX_QUESTION = 2000; // same limit as ChatRequest in src/rag/api/schemas.py
 const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the chips always in the composer; extra categories come via + Filter
 
-/** The example questions on the empty chat, about the version chosen in the filter when there is one. */
-function suggestions(version: string | undefined) {
+const MAIN_PRODUCT = "content-management"; // the product version comparisons cover (DEFAULT_COMPARISON_PRODUCT)
+
+interface Example {
+  icon: typeof TagIcon;
+  title: string;
+  question: string;
+  filters?: FilterSelection; // set when it is picked, so the answer is about the product and release it names
+}
+
+/** The newest version on the list, and the newest at least two years older (else the one before it). */
+function versionsToName(categories: TagCategory[]): { newest?: string; older?: string } {
+  const category = findCategory(categories, "version");
+  const versions = (category ? activeValues(category) : [])
+    .map((value) => value.code)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const newest = versions.pop();
+  const older = versions.filter((version) => parseInt(version) <= parseInt(newest ?? "") - 2).pop() ?? versions.pop();
+  return { newest, older };
+}
+
+/** The example questions on the empty chat: about the chosen product and version, else the newest release. */
+function exampleQuestions(filters: FilterSelection, categories: TagCategory[]): Example[] {
+  const { newest, older } = versionsToName(categories);
+  const [chosen] = filters.version ?? [];
+  const [product = chosen ? undefined : MAIN_PRODUCT] = filters.product ?? [];
+  const version = chosen ?? (product === MAIN_PRODUCT ? newest : undefined);
+  const about = [product ? labelFor(categories, "product", product) : "version", version].filter(Boolean).join(" ");
+  const picked = !chosen && product && version ? { product: [product], version: [version] } : undefined;
+  const comparable = (filters.product?.[0] ?? MAIN_PRODUCT) === MAIN_PRODUCT && newest && older;
   return [
+    comparable
+      ? {
+          icon: SparkIcon,
+          title: "Compare releases",
+          question: `What changed in ${labelFor(categories, "product", MAIN_PRODUCT)} between ${older} and ${newest}?`,
+          filters: filters.product?.[0] ? undefined : { product: [MAIN_PRODUCT] },
+        }
+      : { icon: SparkIcon, title: "What's new", question: `What is new in ${about}?`, filters: picked },
     {
       icon: TagIcon,
       title: "Deprecated features",
-      question: version ? `Which features are deprecated in version ${version}?` : "Which features are deprecated?",
-    },
-    {
-      icon: SparkIcon,
-      title: "What's new",
-      question: version ? `What is new in version ${version}?` : "What changed in the latest release?",
+      question: `Which features are deprecated in ${about}?`,
+      filters: picked,
     },
     {
       icon: IndexIcon,
       title: "Requirements",
-      question: version
-        ? `What are the system requirements for version ${version}?`
-        : "What are the system requirements?",
+      question: `What are the system requirements for ${about}?`,
+      filters: picked,
     },
   ];
 }
@@ -169,14 +200,19 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
   }
 
   function changeFilters(next: FilterSelection) {
-    // An example question still as it was placed follows the version, so it never asks about another one.
-    const placed = suggestions(filters.version?.[0]).findIndex((example) => example.question === question);
-    if (placed >= 0) setQuestion(suggestions(next.version?.[0])[placed].question);
+    // An example question still as it was placed follows the filters, so it never asks about another release. With a
+    // filter it needs cleared it goes: it would name a product or release that is no longer filtered on.
+    const placed = exampleQuestions(filters, tags.categories).findIndex((example) => example.question === question);
+    if (placed >= 0) {
+      const example = exampleQuestions(next, tags.categories)[placed];
+      setQuestion(example.filters ? "" : example.question);
+    }
     setFilters(next);
   }
 
-  function pickSuggestion(text: string) {
-    setQuestion(text);
+  function pickExample(example: Example) {
+    setQuestion(example.question);
+    if (example.filters) setFilters({ ...filters, ...example.filters });
     questionBox.current?.focus();
   }
 
@@ -195,7 +231,7 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
           onKeyDown={onQuestionKeyDown}
           maxLength={MAX_QUESTION}
           rows={1}
-          placeholder={turns.length ? "Ask a follow-up question…" : "Ask about a version, its release notes or deprecated features…"}
+          placeholder={turns.length ? "Ask a follow-up question…" : "Ask a question about your documents…"}
         />
         <div className="composer-row">
           <FilterChips
@@ -252,20 +288,18 @@ export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) 
       <div className="chat-home">
         <div className="home-hero">
           <h2>What would you like to know?</h2>
-          <p>
-            Ask about versions, release notes and deprecated features. Every answer cites the passages it came from.
-          </p>
+          <p>Every answer cites the passages it came from.</p>
         </div>
         {composer}
         <ul className="suggestions" aria-label="Example questions">
-          {suggestions(filters.version?.[0]).map(({ icon: Icon, title, question: text }) => (
-            <li key={title}>
-              <button type="button" className="suggestion" onClick={() => pickSuggestion(text)}>
+          {exampleQuestions(filters, tags.categories).map(({ icon: Icon, ...example }) => (
+            <li key={example.title}>
+              <button type="button" className="suggestion" onClick={() => pickExample({ icon: Icon, ...example })}>
                 <span className="suggestion-icon">
                   <Icon />
                 </span>
-                <span className="suggestion-title">{title}</span>
-                <span className="suggestion-text">{text}</span>
+                <span className="suggestion-title">{example.title}</span>
+                <span className="suggestion-text">{example.question}</span>
               </button>
             </li>
           ))}

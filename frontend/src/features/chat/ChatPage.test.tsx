@@ -167,8 +167,10 @@ describe("ChatPage: asking", () => {
   it("offers example questions that fill the composer without sending", async () => {
     const { fetch } = answer(ANSWERED);
     render(<ChatPage />, { wrapper });
-    await userEvent.click(screen.getByRole("button", { name: /Which features are deprecated\?/ }));
-    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("Which features are deprecated?");
+    await userEvent.click(screen.getByRole("button", { name: /Which features are deprecated/ }));
+    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe(
+      "Which features are deprecated in Content Management 16.2?",
+    );
     expect(document.activeElement).toBe(screen.getByLabelText("Question"));
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -179,7 +181,6 @@ describe("ChatPage: asking", () => {
     const user = userEvent.setup();
     const box = screen.getByLabelText("Question") as HTMLTextAreaElement;
     await pick(user, "Version", "16.2");
-    expect(screen.getByRole("button", { name: /What is new in version 16\.2\?/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /system requirements for version 16\.2\?/ })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Which features are deprecated in version 16\.2\?/ }));
     await pick(user, "Version", "9.9");
@@ -188,15 +189,74 @@ describe("ChatPage: asking", () => {
     expect(requests[0]).toMatchObject({ question: "Which features are deprecated in version 9.9?", version: "9.9" });
   });
 
+  describe("example questions", () => {
+    const questions = () =>
+      within(screen.getByRole("list", { name: "Example questions" }))
+        .getAllByRole("button")
+        .map((button) => button.querySelector(".suggestion-text")?.textContent);
+    const box = () => screen.getByLabelText("Question") as HTMLTextAreaElement;
+
+    it("name the newest release on the list, and ask with the filters of the release it names", async () => {
+      const { requests } = answer(ANSWERED);
+      render(<ChatPage />, { wrapper });
+      expect(questions()).toEqual([
+        "What changed in Content Management between 9.9 and 16.2?",
+        "Which features are deprecated in Content Management 16.2?",
+        "What are the system requirements for Content Management 16.2?",
+      ]);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /Which features are deprecated/ }));
+      await user.click(screen.getByRole("button", { name: "Ask" }));
+      expect(requests[0]).toMatchObject({
+        question: "Which features are deprecated in Content Management 16.2?",
+        product: "content-management",
+        version: "16.2",
+      });
+    });
+
+    it("ask a comparison about the product it names", async () => {
+      const { requests } = answer(ANSWERED);
+      render(<ChatPage />, { wrapper });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /Compare releases/ }));
+      await user.click(screen.getByRole("button", { name: "Ask" }));
+      expect(requests).toEqual([
+        { question: "What changed in Content Management between 9.9 and 16.2?", product: "content-management", k: 3 },
+      ]);
+    });
+
+    it("follow the filters, and offer no comparison for another product", async () => {
+      answer(ANSWERED);
+      render(<ChatPage />, { wrapper });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /Which features are deprecated/ }));
+      await pick(user, "Version", "9.9");
+      expect(box().value).toBe("Which features are deprecated in Content Management 9.9?");
+      await pick(user, "Product", "Acme DMS");
+      expect(box().value).toBe("Which features are deprecated in Acme DMS 9.9?");
+      expect(questions()[0]).toBe("What is new in Acme DMS 9.9?");
+    });
+
+    it("removes a placed question when its version is cleared", async () => {
+      answer(ANSWERED);
+      render(<ChatPage />, { wrapper });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /Which features are deprecated/ }));
+      await user.click(screen.getByRole("button", { name: /^Version: / }));
+      await user.click(screen.getByRole("button", { name: "Clear" }));
+      expect(box().value).toBe("");
+    });
+  });
+
   it("leaves a question the user wrote or edited alone when the version changes", async () => {
     answer(ANSWERED);
     render(<ChatPage />, { wrapper });
     const user = userEvent.setup();
     const box = screen.getByLabelText("Question") as HTMLTextAreaElement;
-    await user.click(screen.getByRole("button", { name: /Which features are deprecated\?/ }));
+    await user.click(screen.getByRole("button", { name: /Which features are deprecated/ }));
     await user.type(box, " In detail.");
-    await pick(user, "Version", "16.2");
-    expect(box.value).toBe("Which features are deprecated? In detail.");
+    await pick(user, "Version", "9.9");
+    expect(box.value).toBe("Which features are deprecated in Content Management 16.2? In detail.");
   });
 
   it("keeps the Ask button disabled for a blank question", async () => {
