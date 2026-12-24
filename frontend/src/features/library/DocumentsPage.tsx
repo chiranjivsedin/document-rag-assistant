@@ -15,7 +15,7 @@ import { useDocuments } from "./useDocuments";
 
 type Notice = { kind: "ok"; text: string } | { kind: "error"; error: ErrorText } | null;
 
-const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the filter chips always shown; extra categories come via + Filter
+const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the filter chips always shown; extra categories come via More filters
 
 /** Whether a document has this tag: its folder value for a built-in category, one of its tags for an extra one. */
 function hasTag(document: DocumentRecord, category: TagCategory, code: string): boolean {

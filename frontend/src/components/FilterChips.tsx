@@ -20,7 +20,7 @@ export interface FilterChipsProps {
   categories: TagCategory[];
   selected: FilterSelection;
   onChange(next: FilterSelection): void;
-  /** Categories that always have a chip, in this order (e.g. product, version, doc_type); others come via + Filter. */
+  /** Categories that always have a chip, in this order (e.g. product, version, doc_type); others come via More filters. */
   alwaysShown: string[];
   /** Offer retired values too, marked "(retired)" (filters: documents keep them and they still match). */
   includeRetired: boolean;
@@ -336,7 +336,7 @@ function Chip({
   );
 }
 
-/** "+ Filter": a menu of the categories that have no chip yet. */
+/** "More filters": a menu of the categories that have no chip yet. */
 function AddFilter({
   categories,
   open,
@@ -367,7 +367,7 @@ function AddFilter({
         aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
-        + Filter
+        More filters
       </button>
       {open && (
         <div ref={menu} id={id} role="menu" aria-label="Add a filter" className={`filter-pop filter-menu filter-add-menu${placement}`}>
@@ -424,7 +424,7 @@ function Settings({ open, setOpen, children }: { open: boolean; setOpen: (open: 
 
 /**
  * Filters as a row of same-height chips, each opening a menu of its category's values (search, ticks, Clear), with
- * "+ Filter" for further categories and "Clear all" once two are set. When the row is narrower than `narrowBelow`,
+ * "More filters" for further categories and "Clear all" once two are set. When the row is narrower than `narrowBelow`,
  * it folds into one "Filters (n)" button with a panel, and shows the chosen values as removable tags.
  */
 export function FilterChips({
@@ -439,7 +439,7 @@ export function FilterChips({
 }: FilterChipsProps) {
   const root = useRef<HTMLDivElement>(null);
   const [narrow, setNarrow] = useState(false);
-  const [added, setAdded] = useState<string[]>([]); // categories given a chip with + Filter
+  const [added, setAdded] = useState<string[]>([]); // categories given a chip with More filters
   const [openChip, setOpenChip] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);

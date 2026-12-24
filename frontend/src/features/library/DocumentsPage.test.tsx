@@ -499,7 +499,7 @@ describe("tags", () => {
       await u.click(within(screen.getByRole("listbox", { name: category })).getByRole("option", { name: value }));
     };
 
-    await u.click(within(filters).getByRole("button", { name: "+ Filter" }));
+    await u.click(within(filters).getByRole("button", { name: "More filters" }));
     await u.click(screen.getByRole("menuitem", { name: "Module" }));
     await u.click(within(screen.getByRole("listbox", { name: "Module" })).getByRole("option", { name: "Workflow" }));
     expect(names()).toEqual(["tagged.md"]);
@@ -515,7 +515,7 @@ describe("tags", () => {
     expect(names()).toHaveLength(4);
 
     // A multi-value category matches documents with any of the ticked values.
-    await u.click(within(filters).getByRole("button", { name: "+ Filter" }));
+    await u.click(within(filters).getByRole("button", { name: "More filters" }));
     await u.click(screen.getByRole("menuitem", { name: "Audience" }));
     await u.click(within(screen.getByRole("listbox", { name: "Audience" })).getByRole("option", { name: "Developers" }));
     expect(names()).toEqual(["tagged.md"]);

@@ -217,7 +217,7 @@ describe("ChatPage: asking", () => {
       const { requests } = answer(ANSWERED);
       render(<ChatPage />, { wrapper });
       expect(questions()).toEqual([
-        "What changed in Content Management between 9.9 and 16.2?",
+        "What changed in Content Management, 9.9 to 16.2?",
         "Which features are deprecated in Content Management 16.2?",
         "What are the system requirements for Content Management 16.2?",
       ]);
@@ -238,7 +238,7 @@ describe("ChatPage: asking", () => {
       await user.click(screen.getByRole("button", { name: /Compare releases/ }));
       await user.click(screen.getByRole("button", { name: "Ask" }));
       expect(requests).toEqual([
-        { question: "What changed in Content Management between 9.9 and 16.2?", product: "content-management", k: 3 },
+        { question: "What changed in Content Management, 9.9 to 16.2?", product: "content-management", k: 3 },
       ]);
     });
 
@@ -559,7 +559,7 @@ describe("ChatPage: filters from the master lists", () => {
     const user = userEvent.setup();
     const filters = screen.getByRole("group", { name: "Filters" });
     expect(within(filters).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
-      "Product: Any", "Version: Any", "Document type: Any", "+ Filter", "Answer settings"]);
+      "Product: Any", "Version: Any", "Document type: Any", "More filters", "Answer settings"]);
     await user.click(screen.getByRole("button", { name: "Product: Any" }));
     expect(optionsOf("Product")).toEqual(["Acme DMS", "Content Management"]);
     await user.click(screen.getByRole("button", { name: "Version: Any" }));
@@ -572,7 +572,7 @@ describe("ChatPage: filters from the master lists", () => {
     render(<ChatPage />, { wrapper });
     const user = userEvent.setup();
     await pick(user, "Document type", "Release notes");
-    await user.click(screen.getByRole("button", { name: "+ Filter" }));
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     await user.click(screen.getByRole("menuitem", { name: "Module" }));
     expect(optionsOf("Module")).toEqual(["Workflow", "Search (retired)"]);
     await user.click(screen.getByRole("option", { name: "Workflow" }));
@@ -591,7 +591,7 @@ describe("ChatPage: filters from the master lists", () => {
     const { requests } = answer(ANSWERED);
     render(<ChatPage />, { wrapper });
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "+ Filter" }));
+    await user.click(screen.getByRole("button", { name: "More filters" }));
     await user.click(screen.getByRole("menuitem", { name: "Module" }));
     await user.click(screen.getByRole("option", { name: "Workflow" }));
     await user.click(screen.getByRole("button", { name: "Module: Workflow" }));

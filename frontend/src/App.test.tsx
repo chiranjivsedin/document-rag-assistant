@@ -145,7 +145,7 @@ describe("App: a service stops while the app is open", () => {
     expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("Again?");
     expect(ask.disabled).toBe(true);
     expect((screen.getByRole("button", { name: "Ask again" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/You can't send questions while answers are unavailable/)).toBeTruthy();
+    expect(screen.getByText(/You can't send questions right now/)).toBeTruthy();
     expect(chats()).toBe(1);
 
     state.down = false;

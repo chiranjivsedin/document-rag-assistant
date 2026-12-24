@@ -17,7 +17,7 @@ import { activeValues, findCategory, labelFor, useTags } from "../tags/useTags";
 import { ChatTurn, turnElementId, type Turn } from "./ChatTurn";
 
 const MAX_QUESTION = 2000; // same limit as ChatRequest in src/rag/api/schemas.py
-const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the chips always in the composer; extra categories come via + Filter
+const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the chips always in the composer; extra categories come via More filters
 
 const MAIN_PRODUCT = "content-management"; // the product version comparisons cover (DEFAULT_COMPARISON_PRODUCT)
 
@@ -53,7 +53,7 @@ function exampleQuestions(filters: FilterSelection, categories: TagCategory[]): 
       ? {
           icon: SparkIcon,
           title: "Compare releases",
-          question: `What changed in ${labelFor(categories, "product", MAIN_PRODUCT)} between ${older} and ${newest}?`,
+          question: `What changed in ${labelFor(categories, "product", MAIN_PRODUCT)}, ${older} to ${newest}?`,
           filters: filters.product?.[0] ? undefined : { product: [MAIN_PRODUCT] },
         }
       : { icon: SparkIcon, title: "What's new", question: `What is new in ${about}?`, filters: picked },
@@ -289,7 +289,7 @@ export function ChatPage({
       )}
       {unavailable && (
         <div className="sending-off">
-          <p id="sending-off">You can't send questions while answers are unavailable. What you type stays here.</p>
+          <p id="sending-off">You can't send questions right now.</p>
           {/* In a conversation the notice at the top of the page, with the same button, may be out of view. */}
           {turns.length > 0 && (
             <button

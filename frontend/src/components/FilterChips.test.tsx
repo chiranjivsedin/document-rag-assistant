@@ -78,7 +78,7 @@ describe("FilterChips: chips", () => {
     render(<Harness />);
     const group = screen.getByRole("group", { name: "Filters" });
     expect(within(group).getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual([
-      "Product: Any", "Version: Any", "Document type: Any", "+ Filter"]);
+      "Product: Any", "Version: Any", "Document type: Any", "More filters"]);
     expect(chip("Document type: Any").textContent).toContain("Type:"); // short visible label
     expect(chip("Product: Any").className).not.toContain("is-set");
     expect(chip("Product: Any").getAttribute("aria-expanded")).toBe("false");
@@ -136,20 +136,20 @@ describe("FilterChips: chips", () => {
     expect(chip("Version: Any")).toBeTruthy();
   });
 
-  it("+ Filter lists only the categories without a chip, and adds the chosen one with its menu open", async () => {
+  it("More filters lists only the categories without a chip, and adds the chosen one with its menu open", async () => {
     const user = userEvent.setup();
     render(<Harness />);
-    await user.click(chip("+ Filter"));
+    await user.click(chip("More filters"));
     const menu = screen.getByRole("menu", { name: "Add a filter" });
     expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Module", "Audience"]);
     await user.click(within(menu).getByRole("menuitem", { name: "Module" }));
     expect(chip("Module: Any").getAttribute("aria-expanded")).toBe("true");
     await user.click(screen.getByRole("option", { name: "Workflow" }));
 
-    await user.click(chip("+ Filter"));
+    await user.click(chip("More filters"));
     expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Audience"]);
     await user.click(screen.getByRole("menuitem", { name: "Audience" }));
-    expect(screen.queryByRole("button", { name: "+ Filter" })).toBeNull(); // nothing left to add
+    expect(screen.queryByRole("button", { name: "More filters" })).toBeNull(); // nothing left to add
   });
 
   it("a multi-value category takes several ticks and stays open", async () => {

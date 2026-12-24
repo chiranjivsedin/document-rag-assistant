@@ -677,7 +677,7 @@ textarea {
 /* With the outage notice above it (48px and its margin), so the page doesn't scroll for empty space. */
 .content:has(> .banner) .chat-home {
   min-height: calc(100vh - 56px - 56px - 70px);
-  padding-bottom: 8px;
+  padding: 14px 0 8px;
 }
 
 .home-hero {
@@ -879,9 +879,8 @@ textarea {
 }
 
 .filter-add {
-  padding: 0 12px;
-  border-style: dashed;
-  border-color: var(--border-strong);
+  padding: 0 10px;
+  border-color: transparent;
   background: transparent;
   font-weight: 600;
   color: var(--text-2);

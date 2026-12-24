@@ -75,7 +75,7 @@ export function HealthAlert({ health, showDetails }: {
         {unreachable
           ? "Check your connection, then try again."
           : showDetails
-            ? "See what needs fixing."
+            ? "" // Show details says the rest
             : "Try again soon, or tell your administrator."}
         {showDetails && open && (
           <ul id={detailsId}>
