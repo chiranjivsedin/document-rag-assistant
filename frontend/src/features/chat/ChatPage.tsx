@@ -18,11 +18,28 @@ import { ChatTurn, turnElementId, type Turn } from "./ChatTurn";
 const MAX_QUESTION = 2000; // same limit as ChatRequest in src/rag/api/schemas.py
 const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the chips always in the composer; extra categories come via + Filter
 
-const SUGGESTIONS = [
-  { icon: TagIcon, title: "Deprecated features", question: "Which features are deprecated?" },
-  { icon: SparkIcon, title: "What's new", question: "What changed in the latest release?" },
-  { icon: IndexIcon, title: "Requirements", question: "What are the system requirements?" },
-];
+/** The example questions on the empty chat, about the version chosen in the filter when there is one. */
+function suggestions(version: string | undefined) {
+  return [
+    {
+      icon: TagIcon,
+      title: "Deprecated features",
+      question: version ? `Which features are deprecated in version ${version}?` : "Which features are deprecated?",
+    },
+    {
+      icon: SparkIcon,
+      title: "What's new",
+      question: version ? `What is new in version ${version}?` : "What changed in the latest release?",
+    },
+    {
+      icon: IndexIcon,
+      title: "Requirements",
+      question: version
+        ? `What are the system requirements for version ${version}?`
+        : "What are the system requirements?",
+    },
+  ];
+}
 
 // The reasons the server gives name services and settings: administrators find them in the notice above the page.
 const UNAVAILABLE: ErrorText = {
@@ -30,20 +47,12 @@ const UNAVAILABLE: ErrorText = {
   detail: "Your question wasn't answered. Try again in a few minutes.",
 };
 
-/** A question to place in the composer from elsewhere in the app (e.g. the Release notes screen). */
-export interface ChatPrefill {
-  id: number; // changes on every request, so the same question can be placed twice
-  question: string;
-  version?: string;
-}
-
 export interface HistoryItem {
   id: number;
   question: string;
 }
 
 interface Props {
-  prefill?: ChatPrefill | null;
   onHistoryChange?: (items: HistoryItem[]) => void;
   onUnavailable?: () => void; // a question failed because a service is down
   onAnswered?: () => void;
@@ -61,7 +70,7 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
 }
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
-export function ChatPage({ prefill = null, onHistoryChange, onUnavailable, onAnswered }: Props) {
+export function ChatPage({ onHistoryChange, onUnavailable, onAnswered }: Props) {
   const [question, setQuestion] = useState("");
   const [filters, setFilters] = useState<FilterSelection>({}); // category key -> chosen codes; kept for the session
   const tags = useTags();
@@ -74,14 +83,6 @@ export function ChatPage({ prefill = null, onHistoryChange, onUnavailable, onAns
   const latestId = turns.at(-1)?.id;
 
   useEffect(() => () => controller.current?.abort(), []);
-
-  useEffect(() => {
-    if (!prefill) return;
-    setQuestion(prefill.question);
-    setFilters((current) => ({ ...current, version: prefill.version ? [prefill.version] : [] }));
-    setFormError(null);
-    questionBox.current?.focus();
-  }, [prefill]);
 
   // Report the asked questions (for the sidebar's Recent list); only new questions change it.
   const historyKey = turns.map((turn) => turn.id).join(",");
@@ -167,6 +168,13 @@ export function ChatPage({ prefill = null, onHistoryChange, onUnavailable, onAns
     }
   }
 
+  function changeFilters(next: FilterSelection) {
+    // An example question still as it was placed follows the version, so it never asks about another one.
+    const placed = suggestions(filters.version?.[0]).findIndex((example) => example.question === question);
+    if (placed >= 0) setQuestion(suggestions(next.version?.[0])[placed].question);
+    setFilters(next);
+  }
+
   function pickSuggestion(text: string) {
     setQuestion(text);
     questionBox.current?.focus();
@@ -193,7 +201,7 @@ export function ChatPage({ prefill = null, onHistoryChange, onUnavailable, onAns
           <FilterChips
             categories={tags.categories}
             selected={filters}
-            onChange={setFilters}
+            onChange={changeFilters}
             alwaysShown={ALWAYS_SHOWN}
             includeRetired
             settings={
@@ -248,8 +256,8 @@ export function ChatPage({ prefill = null, onHistoryChange, onUnavailable, onAns
         </div>
         {composer}
         <ul className="suggestions" aria-label="Example questions">
-          {SUGGESTIONS.map(({ icon: Icon, title, question: text }) => (
-            <li key={text}>
+          {suggestions(filters.version?.[0]).map(({ icon: Icon, title, question: text }) => (
+            <li key={title}>
               <button type="button" className="suggestion" onClick={() => pickSuggestion(text)}>
                 <span className="suggestion-icon">
                   <Icon />

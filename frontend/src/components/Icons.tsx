@@ -62,12 +62,6 @@ export const ArrowUpIcon = () => (
   </Icon>
 );
 
-export const ArrowRightIcon = () => (
-  <Icon size={16}>
-    <path d="M5 12h14M13 6l6 6-6 6" />
-  </Icon>
-);
-
 export const CopyIcon = () => (
   <Icon size={16}>
     <rect x="8.5" y="8.5" width="11" height="11" rx="2" />

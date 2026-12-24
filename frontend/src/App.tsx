@@ -10,7 +10,6 @@ import {
   MenuIcon,
   PlusIcon,
   StackIcon,
-  TagIcon,
   UsersIcon,
 } from "./components/Icons";
 import type { CurrentUser } from "./api/types";
@@ -18,11 +17,10 @@ import { AccountMenu } from "./features/auth/AccountMenu";
 import { ChangePasswordDialog } from "./features/auth/ChangePasswordDialog";
 import { SignInPage } from "./features/auth/SignInPage";
 import { AuthProvider, useAuth } from "./features/auth/useAuth";
-import { ChatPage, type ChatPrefill, type HistoryItem } from "./features/chat/ChatPage";
+import { ChatPage, type HistoryItem } from "./features/chat/ChatPage";
 import { turnElementId } from "./features/chat/ChatTurn";
 import { IngestPage } from "./features/ingest/IngestPage";
 import { DocumentsPage } from "./features/library/DocumentsPage";
-import { ReleaseNotesPage } from "./features/releases/ReleaseNotesPage";
 import { TagsPage } from "./features/tags/TagsPage";
 import { TagsProvider } from "./features/tags/useTags";
 import { UsersPage } from "./features/users/UsersPage";
@@ -32,7 +30,6 @@ import { UsersPage } from "./features/users/UsersPage";
 // `adminOnly` tabs are shown to administrators only (the server refuses their actions to anyone else anyway).
 export const TABS = [
   { id: "chat", label: "Chat", adminOnly: false },
-  { id: "versions", label: "Release notes", adminOnly: false },
   { id: "documents", label: "Documents", adminOnly: false },
   { id: "tags", label: "Tags", adminOnly: true },
   { id: "ingestion", label: "Ingestion", adminOnly: true },
@@ -45,7 +42,6 @@ type TabId = Tab["id"];
 const ICONS: Record<TabId, ComponentType> = {
   chat: ChatIcon,
   documents: FolderIcon,
-  versions: TagIcon,
   tags: StackIcon,
   ingestion: IndexIcon,
   users: UsersIcon,
@@ -131,7 +127,6 @@ function AppShell({ user }: { user: CurrentUser }) {
   const isAdmin = user.role === "admin";
   const tabs = tabsFor(user.role);
   const [current, setCurrent] = useState<TabId>(() => tabFromHash(tabs));
-  const [prefill, setPrefill] = useState<ChatPrefill | null>(null);
   const [chatSession, setChatSession] = useState(0); // a new value starts a fresh conversation
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -154,15 +149,9 @@ function AppShell({ user }: { user: CurrentUser }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [menuOpen]);
 
-  const askInChat = (question: string, version: string) => {
-    setPrefill({ id: Date.now(), question, version });
-    window.location.hash = "#chat";
-  };
-
   const newChat = () => {
     setChatSession((n) => n + 1);
     setHistory([]);
-    setPrefill(null);
     setMenuOpen(false);
     window.location.hash = "#chat";
   };
@@ -187,14 +176,12 @@ function AppShell({ user }: { user: CurrentUser }) {
     chat: (
       <ChatPage
         key={chatSession}
-        prefill={prefill}
         onHistoryChange={setHistory}
         onUnavailable={health.recheck}
         onAnswered={health.recheckIfDown}
       />
     ),
     documents: <DocumentsPage active={current === "documents"} canManage={isAdmin} />,
-    versions: <ReleaseNotesPage onAsk={askInChat} />,
     tags: <TagsPage canEdit={isAdmin} />,
     ingestion: <IngestPage />,
     users: <UsersPage active={current === "users"} currentUsername={user.username} />,

@@ -96,7 +96,7 @@ For a file-by-file walk through both workflows in call order, see [under-the-hoo
 | **Indexing status** | Wraps each ingestion run: claims waiting documents, records the outcome, adopts files already in the folder | `src/rag/dms/tracking.py` |
 | **Index access** | The only way the library reaches the `chunks` table (delete, count, list indexed files) | `src/rag/dms/index.py` |
 | **Local database** | PostgreSQL 18 with the pgvector extension, in Docker | `docker-compose.yml` |
-| **Web app** | React screens (Chat, Release notes, Documents, Ingestion) that call the HTTP API; in development Vite forwards `/health`, `/chat` and `/documents` to the API | `frontend/` |
+| **Web app** | React screens (Chat, Documents, Tags, Ingestion, Users) that call the HTTP API; in development Vite forwards `/health`, `/chat` and `/documents` to the API | `frontend/` |
 
 ---
 
@@ -663,7 +663,7 @@ RAG/
 - **File types:** only PDF, Markdown and text. No Word, Excel, PowerPoint or HTML; no OCR for scanned PDFs.
 - **Search:** no relevance cut-off on distance, no vector index (every search compares against every chunk, which is fine at prototype size but will slow down with many documents). The keyword search has no synonyms: "PostgreSQL" in a question doesn't match "Postgres" in the documents (the vector search still may).
 - **Smarter chunking:** no splitting by Markdown headings; tables in PDFs come out as plain text in reading order.
-- **Product features:** no dedicated release-notes view, no sign-in lockout or audit log yet, no automatic tagging, no version ranges in filters. The web app's Release notes screen places version-scoped questions in Chat instead.
+- **Product features:** no dedicated release-notes view, no sign-in lockout or audit log yet, no automatic tagging, no version ranges in filters. In Chat, the example questions follow the Version filter instead.
 - **Deployment:** runs only on a developer machine; no server deployment, no production server settings for uvicorn.
 
 **Known limitations and inconsistencies:**

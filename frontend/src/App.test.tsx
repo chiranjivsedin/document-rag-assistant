@@ -88,12 +88,6 @@ describe("App shell", () => {
     expect(selectedTab()?.textContent).toBe("Chat");
   });
 
-  it("marks unbuilt sections as placeholders", async () => {
-    await renderApp();
-    await userEvent.click(screen.getByRole("tab", { name: "Release notes" }));
-    expect((await screen.findByText(/not built yet/)).textContent).toContain("6F");
-  });
-
   it("loads the document library when its tab is opened, not before", async () => {
     vi.stubGlobal("fetch", signedIn(async (url) => Response.json(url === "/health" ? OK : { documents: [] })));
     const fetch = vi.mocked(globalThis.fetch);
@@ -162,31 +156,27 @@ describe("App: a service stops while the app is open", () => {
 });
 
 describe("App: chat across the shell", () => {
-  it("Release notes hands a version-scoped question to Chat without sending it", async () => {
+  it("loads the tag lists once for all screens", async () => {
     const fetch = vi.mocked(globalThis.fetch);
     await renderApp();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("tab", { name: "Release notes" }));
-    const version = screen.getByRole("combobox", { name: "Version" });
-    await screen.findByRole("option", { name: "24.4" }); // the versions come from the master list
-    await user.selectOptions(version, "24.4");
-    await user.selectOptions(version, "16.2");
-    await user.click(screen.getByRole("button", { name: /Which features are deprecated in version 16\.2\?/ }));
-    expect(window.location.hash).toBe("#chat");
-    expect(await screen.findByRole("heading", { level: 1, name: "Chat" })).toBeTruthy();
-    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe(
-      "Which features are deprecated in version 16.2?",
-    );
-    expect(screen.getByRole("button", { name: "Version: 16.2" })).toBeTruthy();
-    expect(fetch.mock.calls.filter(([url]) => url === "/tags")).toHaveLength(1); // one shared copy for all screens
-    expect(fetch.mock.calls.filter(([url]) => url === "/chat")).toHaveLength(0);
+    await user.click(screen.getByRole("tab", { name: "Documents" }));
+    await user.click(screen.getByRole("tab", { name: "Tags" }));
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    expect(fetch.mock.calls.filter(([url]) => url === "/tags")).toHaveLength(1);
+  });
+
+  it("opens Chat for an old link to the removed Release notes screen", async () => {
+    window.location.hash = "#versions";
+    await renderApp();
+    expect(selectedTab()?.textContent).toBe("Chat");
   });
 
   it("keeps the chat history when switching tabs and back", async () => {
     await renderApp();
     const user = userEvent.setup();
     await askQuestion(user, "Q?");
-    await user.click(screen.getByRole("tab", { name: "Release notes" }));
+    await user.click(screen.getByRole("tab", { name: "Documents" }));
     await user.click(screen.getByRole("tab", { name: "Chat" }));
     expect(screen.getByText(/Kept answer/)).toBeTruthy();
   });
@@ -254,21 +244,21 @@ describe("App: roles", () => {
   const answer = async (url: string) =>
     Response.json(url === "/health" ? OK : url === "/tags" ? TAGS : url === "/users" ? { users: [] } : { documents: [] });
 
-  it("an ordinary user sees only Chat, Release notes and Documents", async () => {
+  it("an ordinary user sees only Chat and Documents", async () => {
     vi.stubGlobal("fetch", signedIn(answer, READER));
     await renderApp();
-    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat", "Release notes", "Documents"]);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat", "Documents"]);
     expect(screen.queryByRole("heading", { name: "Manage" })).toBeNull();
-    expect(tabsFor("user").map((tab) => tab.id)).toEqual(["chat", "versions", "documents"]);
+    expect(tabsFor("user").map((tab) => tab.id)).toEqual(["chat", "documents"]);
   });
 
   it("an administrator also sees Tags, Ingestion and Users", async () => {
     await renderApp();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
-      ["Chat", "Release notes", "Documents", "Tags", "Ingestion", "Users"]);
+      ["Chat", "Documents", "Tags", "Ingestion", "Users"]);
     const labels = (group: string) =>
       within(screen.getByRole("tablist", { name: group })).getAllByRole("tab").map((tab) => tab.textContent);
-    expect(labels("Sections")).toEqual(["Chat", "Release notes", "Documents"]);
+    expect(labels("Sections")).toEqual(["Chat", "Documents"]);
     expect(labels("Manage")).toEqual(["Tags", "Ingestion", "Users"]);
     expect(screen.getByRole("heading", { name: "Manage" })).toBeTruthy();
     expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(["tags", "ingestion", "users"]);

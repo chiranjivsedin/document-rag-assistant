@@ -28,7 +28,6 @@ A **local prototype**, tested on a developer laptop with fictional sample docume
   - **Sidebar:** New chat, this session's questions (click one to jump back to it) and, for administrators, a Manage group (Tags, Ingestion, Users). On small screens it becomes a slide-out menu. Your name at the top right opens the account menu: theme, Change password and Sign out.
   - **Documents:** the document library: upload, search and filter, indexing status, open, download and delete.
   - **Ingestion:** starts indexing and shows progress and results.
-  - **Release notes:** choose a version and a topic (what's new, deprecated or removed features); the question opens in Chat limited to that version. A dedicated release-notes view is not built yet.
 - **Answer checks:** a reply that is only a citation (`[1]`) or only says the passages don't state the answer becomes the standard "I don't know" reply, and repeated citations are merged.
 
 Everything runs locally: the models are served by Ollama on your machine, so documents and questions are not sent to a cloud service.

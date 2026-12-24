@@ -283,7 +283,7 @@ POST /tags/categories, POST /tags/categories/{key}/values, PATCH /tags/values/{i
 - **Retire, don't delete.** `update_value(active=False)` hides a value from upload and tagging but documents keep it and filters still find it. `delete_value()` refuses a value a document row, a document's tags or a chunk (`database.column_has_value()`) still uses.
 - **A document's extra tags** are replaced as a whole by `set_document_tags()`: active values of extra categories, one per single-value category; a retired value the document already has may stay.
 - **Chat:** `service.tag_sources()` asks `sources_with_tags()` for the documents having, for every chosen category, one of its codes, and `retrieve()` limits both searches to those `source` paths (the vector store's `$in` filter, the keyword search's `= ANY`), next to the product / version / doc_type equality filters. An empty set answers "I don't know" without searching.
-- **The web app** loads the lists once (`TagsProvider`, `useTags()`), offers only their values in Upload, Documents, Chat and Release notes, and shows the Tags screen only to administrators (the server refuses everyone else with 403).
+- **The web app** loads the lists once (`TagsProvider`, `useTags()`), offers only their values in Upload, Documents and Chat, and shows the Tags screen only to administrators (the server refuses everyone else with 403).
 
 ## Workflow 5: Version comparison (`src/rag/comparison/`)
 

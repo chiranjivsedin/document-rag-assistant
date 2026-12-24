@@ -173,12 +173,30 @@ describe("ChatPage: asking", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it("places a question and version handed over from another screen", async () => {
+  it("makes the example questions follow the Version filter, also one already placed", async () => {
+    const { requests } = answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    const user = userEvent.setup();
+    const box = screen.getByLabelText("Question") as HTMLTextAreaElement;
+    await pick(user, "Version", "16.2");
+    expect(screen.getByRole("button", { name: /What is new in version 16\.2\?/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /system requirements for version 16\.2\?/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Which features are deprecated in version 16\.2\?/ }));
+    await pick(user, "Version", "9.9");
+    expect(box.value).toBe("Which features are deprecated in version 9.9?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(requests[0]).toMatchObject({ question: "Which features are deprecated in version 9.9?", version: "9.9" });
+  });
+
+  it("leaves a question the user wrote or edited alone when the version changes", async () => {
     answer(ANSWERED);
-    const { rerender } = render(<ChatPage />, { wrapper });
-    rerender(<ChatPage prefill={{ id: 1, question: "What is new in version 16.2?", version: "16.2" }} />);
-    expect((screen.getByLabelText("Question") as HTMLTextAreaElement).value).toBe("What is new in version 16.2?");
-    expect(screen.getByRole("button", { name: "Version: 16.2" })).toBeTruthy();
+    render(<ChatPage />, { wrapper });
+    const user = userEvent.setup();
+    const box = screen.getByLabelText("Question") as HTMLTextAreaElement;
+    await user.click(screen.getByRole("button", { name: /Which features are deprecated\?/ }));
+    await user.type(box, " In detail.");
+    await pick(user, "Version", "16.2");
+    expect(box.value).toBe("Which features are deprecated? In detail.");
   });
 
   it("keeps the Ask button disabled for a blank question", async () => {
