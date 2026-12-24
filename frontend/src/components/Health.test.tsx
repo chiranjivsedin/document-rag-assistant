@@ -59,7 +59,7 @@ describe("health notice", () => {
     stubFetch(async () => Response.json(DOWN, { status: 503 }));
     render(<Harness showDetails={false} />);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Try again in a few minutes. If it continues, tell your administrator.");
+    expect(alert.textContent).toContain("Try again soon, or tell your administrator.");
     expect(alert.textContent).not.toMatch(/ollama|127\.0\.0\.1|database/i);
     expect(within(alert).queryByRole("button", { name: "Show details" })).toBeNull();
     expect(within(alert).getByRole("button", { name: "Check again" })).toBeTruthy();

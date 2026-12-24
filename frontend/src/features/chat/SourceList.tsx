@@ -46,13 +46,13 @@ function where(source: ChatSource): string {
   return parts.filter(Boolean).join(", ") || source.product || "Document";
 }
 
-function tags(source: ChatSource): string[] {
+function tags(source: ChatSource, showDistance: boolean): string[] {
   return [
     source.product,
     source.version && `version ${source.version}`,
     source.doc_type,
     source.page !== null && `page ${source.page}`,
-    source.distance !== null && `distance ${source.distance.toFixed(3)}`,
+    showDistance && source.distance !== null && `distance ${source.distance.toFixed(3)}`,
   ].filter((tag): tag is string => Boolean(tag));
 }
 
@@ -62,13 +62,14 @@ interface Props {
   cited: Set<number>;
   selected: number | null;
   onSelect: (number: number) => void;
+  showDistance: boolean;
 }
 
 /**
  * The passages an answer was built from: a strip of compact cards numbered like the [n] citations, and a preview
  * of the selected passage (chosen from a card or a citation).
  */
-export function SourceList({ turnId, sources, cited, selected, onSelect }: Props) {
+export function SourceList({ turnId, sources, cited, selected, onSelect, showDistance }: Props) {
   const current = sources.find((source) => source.number === selected) ?? null;
 
   return (
@@ -118,7 +119,7 @@ export function SourceList({ turnId, sources, cited, selected, onSelect }: Props
             </span>
           </div>
           <ul className="tag-list" aria-label="Details">
-            {tags(current).map((tag) => (
+            {tags(current, showDistance).map((tag) => (
               <li key={tag} className="tag">
                 {tag}
               </li>

@@ -22,11 +22,12 @@ interface Props {
   onCancel: () => void;
   onRetry: (request: ChatRequest) => void;
   canRetry: boolean;
+  showTechnical?: boolean; // the number of passages and their distances (administrators)
 }
 
 /** The search scope a question was asked with, as chips, with the master lists' labels. A version comparison uses
  * only the product filter and reads the prepared release-note changes, so it shows just those. */
-function scopeChips(request: ChatRequest, categories: TagCategory[], comparison: boolean): string[] {
+function scopeChips(request: ChatRequest, categories: TagCategory[], comparison: boolean, showTechnical: boolean): string[] {
   const label = (key: string, code: string) => labelFor(categories, key, code);
   if (comparison) {
     return [...(request.product ? [`product ${label("product", request.product)}`] : []), "release notes"];
@@ -41,7 +42,8 @@ function scopeChips(request: ChatRequest, categories: TagCategory[], comparison:
     ),
   ];
   const filters = chips.filter((chip): chip is string => Boolean(chip));
-  return [...(filters.length ? filters : ["all documents"]), `top ${request.k ?? DEFAULT_TOP_K}`];
+  const passages = showTechnical ? [`top ${request.k ?? DEFAULT_TOP_K}`] : [];
+  return [...(filters.length ? filters : ["all documents"]), ...passages];
 }
 
 export function turnElementId(id: number): string {
@@ -49,7 +51,7 @@ export function turnElementId(id: number): string {
 }
 
 /** One question and what came back for it: waiting, an answer with sources, an error, or cancelled. */
-export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }: Props) {
+export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, showTechnical = true }: Props) {
   const comparison = turn.status === "answered" && Boolean(turn.response.comparison);
   const retry = (
     <button type="button" className="button button-ghost" onClick={() => onRetry(turn.request)} disabled={!canRetry}>
@@ -63,7 +65,7 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
       <header className="turn-head">
         <h2 className="turn-question">{turn.request.question}</h2>
         <ul className="scope" aria-label="Search scope">
-          {scopeChips(turn.request, categories, comparison).map((chip) => (
+          {scopeChips(turn.request, categories, comparison, showTechnical).map((chip) => (
             <li key={chip} className="tag">
               {chip}
             </li>
@@ -95,7 +97,12 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry }:
       )}
 
       {turn.status === "answered" && (
-        <Answer turnId={turn.id} response={turn.response} versionChosen={Boolean(turn.request.version)} />
+        <Answer
+          turnId={turn.id}
+          response={turn.response}
+          versionChosen={Boolean(turn.request.version)}
+          showTechnical={showTechnical}
+        />
       )}
 
       {turn.status === "failed" && (
@@ -160,7 +167,12 @@ function SearchedFor({ question }: { question?: string | null }) {
   return <p className="hint searched-for">Searched for: “{question}”</p>;
 }
 
-function Answer({ turnId, response, versionChosen }: { turnId: number; response: ChatResponse; versionChosen: boolean }) {
+function Answer({ turnId, response, versionChosen, showTechnical }: {
+  turnId: number;
+  response: ChatResponse;
+  versionChosen: boolean;
+  showTechnical: boolean;
+}) {
   const [selected, setSelected] = useState<number | null>(null);
   const [revealRequest, setRevealRequest] = useState(0); // counts selections, so each one scrolls and focuses
   // Citations map to the numbers the API gave the sources (they match the [n] in the prompt), not to list positions.
@@ -261,6 +273,7 @@ function Answer({ turnId, response, versionChosen }: { turnId: number; response:
           cited={cited}
           selected={selected}
           onSelect={select}
+          showDistance={showTechnical}
         />
       )}
       <section className="answer" aria-label="Answer">

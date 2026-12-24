@@ -134,7 +134,7 @@ describe("App: a service stops while the app is open", () => {
     state.down = true;
     await user.type(screen.getByLabelText("Question"), "Q?");
     await user.click(screen.getByRole("button", { name: "Ask" }));
-    expect(await screen.findByText(/Your question wasn't answered/)).toBeTruthy();
+    expect(await screen.findByText(/The service was unavailable/)).toBeTruthy();
     await user.click(await screen.findByRole("button", { name: "Show details" }));
     expect(screen.getByText(REASON)).toBeTruthy();
 

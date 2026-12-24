@@ -608,6 +608,15 @@ function FilterPanel({
   const { button, id, placement, close, wrapProps } = usePopup(open, setOpen, 320, 360);
   const panel = useRef<HTMLDivElement>(null);
 
+  // On a phone the panel is wider than the room on either side of its button: shift it left to stay on the screen.
+  useLayoutEffect(() => {
+    const box = panel.current;
+    if (!open || !box) return;
+    box.style.marginLeft = "";
+    const over = box.getBoundingClientRect().right - (document.documentElement.clientWidth - 16);
+    if (over > 0) box.style.marginLeft = `${-over}px`;
+  }, [open, placement]);
+
   useEffect(() => {
     if (open) panel.current?.querySelector<HTMLElement>("button")?.focus();
   }, [open]);

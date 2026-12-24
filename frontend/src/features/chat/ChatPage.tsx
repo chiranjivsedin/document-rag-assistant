@@ -74,8 +74,8 @@ function exampleQuestions(filters: FilterSelection, categories: TagCategory[]): 
 
 // The reasons the server gives name services and settings: administrators find them in the notice above the page.
 const UNAVAILABLE: ErrorText = {
-  title: "Answers are temporarily unavailable",
-  detail: "Your question wasn't answered. Try again in a few minutes.",
+  title: "Not answered",
+  detail: "The service was unavailable.",
 };
 
 export interface HistoryItem {
@@ -85,7 +85,7 @@ export interface HistoryItem {
 
 interface Props {
   onHistoryChange?: (items: HistoryItem[]) => void;
-  showSettings?: boolean; // the gear: how many passages an answer uses (administrators; everyone else gets the default)
+  showTechnical?: boolean; // administrators: the gear (passages per answer), and the "top 3" and "distance" labels
   unavailable?: boolean; // the last health check failed: questions can be written but not sent
   checking?: boolean; // a health check is running
   onUnavailable?: () => void; // a question failed because a service is down, or "Check again": check the services
@@ -105,7 +105,7 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
 export function ChatPage({
-  showSettings = true,
+  showTechnical = true,
   onHistoryChange,
   unavailable = false,
   checking = false,
@@ -250,7 +250,7 @@ export function ChatPage({
             onChange={changeFilters}
             alwaysShown={ALWAYS_SHOWN}
             includeRetired
-            settings={showSettings && (
+            settings={showTechnical && (
               <>
                 <label className="settings-field">
                   <span>Passages</span>
@@ -346,6 +346,7 @@ export function ChatPage({
             onCancel={() => controller.current?.abort()}
             onRetry={(request) => void send(request)}
             canRetry={!waiting && !unavailable}
+            showTechnical={showTechnical}
           />
         ))}
       </div>

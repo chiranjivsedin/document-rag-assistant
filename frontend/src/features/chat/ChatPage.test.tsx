@@ -164,6 +164,23 @@ describe("ChatPage: asking", () => {
     expect(scopeChips()).toEqual(["all documents", "top 3"]);
   });
 
+  it("shows the number of passages and their distances to administrators only", async () => {
+    answer(ANSWERED);
+    const { unmount } = render(<ChatPage />, { wrapper });
+    await ask("Q?");
+    await userEvent.click((await screen.findAllByRole("button", { name: "Show source 1" }))[0]);
+    expect(screen.getByText("distance 0.213")).toBeTruthy();
+    unmount();
+
+    answer(ANSWERED);
+    render(<ChatPage showTechnical={false} />, { wrapper });
+    await ask("Q?");
+    await userEvent.click((await screen.findAllByRole("button", { name: "Show source 1" }))[0]);
+    expect(scopeChips()).toEqual(["all documents"]);
+    expect(screen.queryByText(/^distance /)).toBeNull();
+    expect(screen.getByText("version 1.0")).toBeTruthy(); // where the passage is from stays
+  });
+
   it("offers example questions that fill the composer without sending", async () => {
     const { fetch } = answer(ANSWERED);
     render(<ChatPage />, { wrapper });
@@ -502,7 +519,7 @@ describe("ChatPage: waiting and cancelling", () => {
 
 describe("ChatPage: errors", () => {
   it.each([
-    [503, { detail: "Can't reach Ollama at http://127.0.0.1:11434." }, "Answers are temporarily unavailable. Your question wasn't answered. Try again in a few minutes."],
+    [503, { detail: "Can't reach Ollama at http://127.0.0.1:11434." }, "Not answered. The service was unavailable."],
     [502, { detail: "The model service failed: out of memory" }, "The model couldn't answer. The model service failed: out of memory"],
     [500, { detail: "Internal server error." }, "Something went wrong on the server. The details are in the API server's log."],
     [
@@ -524,7 +541,7 @@ describe("ChatPage: errors", () => {
     vi.stubGlobal("fetch", fetch);
     render(<ChatPage />, { wrapper });
     const user = await ask("Q?");
-    expect((await screen.findByRole("alert")).textContent).toContain("Answers are temporarily unavailable");
+    expect((await screen.findByRole("alert")).textContent).toContain("Not answered");
     fetch.mockImplementationOnce(async () => Response.json(ANSWERED));
     await user.click(screen.getByRole("button", { name: "Ask again" }));
     expect(await screen.findByText(/See also/)).toBeTruthy();

@@ -531,6 +531,15 @@ textarea {
   margin: 0 auto 22px;
 }
 
+/* On Chat the notice is as wide as the column below it. */
+.content:has(> .panel-chat:not([hidden])) > .banner {
+  max-width: 760px;
+}
+
+.content:has(> .panel-chat:not([hidden]) .chat-thread) > .banner {
+  max-width: 780px;
+}
+
 .backdrop {
   display: none;
 }
