@@ -393,7 +393,7 @@ def test_compare_skips_model_for_ollama():
     assert coverage.versions == ["20.2", "22.4", "23.4", "24.4"]
     assert coverage.prepared == ["22.4", "24.4"]
     assert coverage.missing_notes == ["20.2"] and coverage.not_prepared == ["23.4"] and coverage.pending == ["24.4"]
-    assert result.text.startswith("Covers 4 releases after 16.2 up to 24.4; no release notes: 20.2; "
+    assert result.text.startswith("Product: content-management. Covers 4 releases after 16.2 up to 24.4; no release notes: 20.2; "
                                   "not prepared yet: 23.4; re-extraction pending: 24.4")
     assert "## Removed" in result.text and "- Old search: Old search. (24.4) [1]" in result.text
     assert "Before the range" not in result.text
@@ -426,7 +426,7 @@ def test_compare_with_nothing_prepared_reads_no_changes():
     query = ComparisonQuery(low="16.2", high="20.2", topic="", only=None)
     result, coverage = service.compare(services, store, query, "content-management", ["16.2", "20.2"],
                                        present_notes={"20.2"}, pending_versions=set())
-    assert result.text == NOTHING_PREPARED and coverage.not_prepared == ["20.2"]
+    assert result.text == NOTHING_PREPARED.format(product="content-management ") and coverage.not_prepared == ["20.2"]
     assert [a[0] for a in store.asked] == ["prepared"]
 
 

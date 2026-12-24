@@ -66,9 +66,10 @@ def log_entry(
     standalone_question: str | None = None,
     history_turns: int = 0,
 ) -> dict:
-    """One log entry. `outcome`: "answered", "no_answer", "unavailable" or "error"; `passages`: every passage given to
+    """One log entry. `outcome`: "answered", "no_answer", "clarification" (a comparison asked back which
+    product is meant), "unavailable" or "error"; `passages`: every passage given to
     the model, numbered as the answer cites them; `error`: a client-safe reason (never an exception's message);
-    `comparison`: set for a version comparison (its range, coverage and how many items were given and cited);
+    `comparison`: set for a version comparison (its range, product, coverage and how many items were given and cited);
     `standalone_question`: the complete question a follow-up was rewritten into (what was searched), with
     `history_turns` earlier turns sent along."""
     cited = cited_numbers(answer or "")

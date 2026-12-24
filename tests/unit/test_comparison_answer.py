@@ -60,7 +60,7 @@ def test_coverage_line_lists_missing_and_unprepared():
 def test_nothing_prepared_gives_fixed_reply_without_model():
     nothing = Coverage(versions=["24.4"], prepared=[], missing_notes=[], not_prepared=["24.4"], pending=[])
     result = write_answer(QUERY, [], PLATFORMS, nothing, RaisingModel(responses=["x"]))
-    assert result.text == NOTHING_PREPARED
+    assert result.text == NOTHING_PREPARED.format(product="")
     assert result.sources == [] and result.retrieved == []
     assert result.model_used is False
 
@@ -177,7 +177,7 @@ def test_deprecation_before_the_range_keeps_its_version():
 def test_no_release_notes_in_range_gives_its_own_reply():
     from rag.comparison.answer import NO_NOTES_IN_RANGE
 
-    expected = NO_NOTES_IN_RANGE.format(low="16.2", high="24.4")
+    expected = NO_NOTES_IN_RANGE.format(product="", low="16.2", high="24.4")
     none = Coverage(versions=["20.2", "24.4"], prepared=[], missing_notes=["20.2", "24.4"], not_prepared=[],
                     pending=[])
     empty = Coverage(versions=[], prepared=[], missing_notes=[], not_prepared=[], pending=[])
@@ -298,3 +298,19 @@ def test_area_names_still_select_their_area():
     assert topic_areas("Aviator") == {"Content Aviator & AI"}
     assert topic_areas("REST API changes") == {"REST API & development"}
     assert topic_areas("Archive Center") == {"Archive Center & storage"}
+
+
+def test_the_product_is_named_in_the_answer_and_the_prompt():
+    model = RecordingModel(responses=["Removed: X [1]."], prompts=[])
+    text = write_answer(QUERY, ITEMS, PLATFORMS, COVERAGE, model, product="Documentum").text
+    assert text.startswith("Product: Documentum. Covers ")
+    assert "Product: Documentum\nReleases compared:" in model.prompts[0]
+
+
+def test_a_product_that_cannot_be_prepared_gets_no_advice_to_prepare():
+    from rag.comparison.answer import NOT_AVAILABLE
+
+    waiting = Coverage(["24.4"], [], [], ["24.4"], [])
+    text = write_answer(QUERY, [], PLATFORMS, waiting, None, product="Documentum", can_prepare=False).text
+    assert text == NOT_AVAILABLE.format(product="Documentum ")
+    assert "administrator" not in text

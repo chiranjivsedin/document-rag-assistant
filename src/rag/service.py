@@ -5,7 +5,7 @@ holds, and answers a question, so each entry point doesn't repeat this glue.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence, Set
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -15,8 +15,10 @@ from langchain_core.vectorstores import VectorStore
 
 from rag.comparison.answer import Coverage, write_answer
 from rag.comparison.extract import DOC_TYPES, Extractor, FileResult, prepare
+from rag.comparison.followup import DirectComparison, may_be_direct, read_directly, reply_hint
 from rag.comparison.merge import platform_diff, select_items
-from rag.comparison.model import covered_versions, extraction_fingerprint
+from rag.comparison.model import DEFAULT_COMPARISON_PRODUCT, covered_versions, extraction_fingerprint
+from rag.comparison.product import ProductChoice, choose_product, words_of
 from rag.comparison.question import ComparisonQuery
 from rag.comparison.store import ChangeStore
 from rag.config import Settings
@@ -181,6 +183,29 @@ def known_versions(tags: TagLists) -> list[str]:
     return []
 
 
+def direct_comparison(tags: Callable[[], TagLists], question: str,
+                      history: Sequence[ConversationTurn]) -> DirectComparison | None:
+    """The comparison a question states by itself, or by answering which product was meant: read by rule, so it needs
+    no rewrite (rag.comparison.followup). `tags` is called only when the question could be one."""
+    if not may_be_direct(question, history):
+        return None
+    lists = tags()
+    return read_directly(question, history, known_versions(lists), lists.categories())
+
+
+def comparison_product(tags: TagLists, store: Callable[[], ChangeStore], filter_code: str | None, typed: str,
+                       searched: str, query: ComparisonQuery) -> ProductChoice:
+    """The product a comparison question is about, or what to ask the person (rag.comparison.product). `store` is
+    called only when a product would be assumed and the question holds a name to check against its changes."""
+    def own_words(code: str) -> set[str]:
+        return words_of(text for row in store().changes(code)
+                        for text in (row.component, row.area, row.subject, row.summary))
+    choice = choose_product(filter_code, typed, searched, tags.categories(), own_words)
+    if choice.can_reply:
+        return replace(choice, clarification=f"{choice.clarification} {reply_hint(query.low, query.high)}")
+    return choice
+
+
 class LibraryDocument(Protocol):
     """What release_note_versions() reads of a document in the library (rag.dms.repository.DocumentRecord)."""
 
@@ -219,12 +244,16 @@ def prepare_changes(settings: Settings, store: ChangeStore, extractor: Extractor
 
 
 def compare(services: Services, store: ChangeStore, query: ComparisonQuery, product: str, versions: list[str],
-            present_notes: set[str], pending_versions: set[str]) -> tuple[Answer, Coverage]:
+            present_notes: set[str], pending_versions: set[str], label: str | None = None,
+            overrides: Sequence[str] = ()) -> tuple[Answer, Coverage]:
     """Answer a version comparison from the extracted release-note changes: every release after query.low up to
     query.high (of the master `versions`). `present_notes` are the versions with a release note in the library,
     `pending_versions` those whose rows are stale (still used, and flagged). The chat model writes the answer only
     with LLM_PROVIDER=anthropic; otherwise the items are listed plainly. With nothing prepared in the range, the
-    fixed reply comes back without reading any rows."""
+    fixed reply comes back without reading any rows. Every reply names the product by its `label` (default: its
+    code), and the products the question names that the filter overruled (`overrides`)."""
+    naming = {"product": label or product, "overrides": overrides,
+              "can_prepare": product == DEFAULT_COMPARISON_PRODUCT}
     low, high = version_sort_key(query.low), version_sort_key(query.high)
     in_range = [v for v in sorted(versions, key=version_sort_key) if low < version_sort_key(v) <= high]
     prepared = store.prepared_versions(product)
@@ -236,10 +265,10 @@ def compare(services: Services, store: ChangeStore, query: ComparisonQuery, prod
         pending=[v for v in in_range if v in prepared and v in pending_versions],
     )
     if not coverage.prepared:
-        return write_answer(query, [], platform_diff([], []), coverage, None), coverage
+        return write_answer(query, [], platform_diff([], []), coverage, None, **naming), coverage
     items = select_items(store.changes(product), query.low, query.high)
     platforms = platform_diff(store.platforms(product, query.low), store.platforms(product, query.high))
     chat_model = None
     if services.settings.llm_provider == "anthropic":
         chat_model = services.comparison_model or services.chat_model
-    return write_answer(query, items, platforms, coverage, chat_model), coverage
+    return write_answer(query, items, platforms, coverage, chat_model, **naming), coverage

@@ -6,6 +6,7 @@ the passages of an ordinary answer; only cited items become sources, renumbered 
 
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from langchain_core.documents import Document
@@ -21,9 +22,12 @@ from rag.dms.tags import version_sort_key
 from rag.generation.citations import has_no_words, renumber_citations, tidy_citations
 from rag.generation.llm import Answer
 
-NO_NOTES_IN_RANGE = "There are no release notes in the library for the releases after {low} up to {high}."
-NOTHING_PREPARED = ("None of the release notes in this range have been prepared for comparison yet. "
+# {product} is the product's label and a space, or nothing.
+NO_NOTES_IN_RANGE = "There are no {product}release notes in the library for the releases after {low} up to {high}."
+NOTHING_PREPARED = ("None of the {product}release notes in this range have been prepared for comparison yet. "
                     "An administrator can prepare them on the Documents screen.")
+# For a product whose release notes the app doesn't prepare (only DEFAULT_COMPARISON_PRODUCT's are).
+NOT_AVAILABLE = "Comparing versions isn't available for {product}yet: its release notes can't be prepared."
 PLATFORM_CAVEAT = ("From the release notes' support matrices; check OpenText's Compatibility Matrix before "
                    "upgrading.")
 NO_CHANGES = "The prepared release notes list no matching changes in this range."
@@ -86,20 +90,35 @@ def item_documents(items: list[Item]) -> list[Document]:
     return docs
 
 
+def product_line(product: str, overrides: Sequence[str] = ()) -> str:
+    """Which product a comparison covers; `overrides`: other products the question names, when the filter decided."""
+    if not overrides:
+        return f"Product: {product}."
+    return (f"Product: {product}, as set in the Product filter. Your question also mentions {', '.join(overrides)}: "
+            "change the filter to compare that instead.")
+
+
 def write_answer(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, coverage: Coverage,
-                 chat_model: BaseChatModel | None) -> Answer:
-    """The answer, opening with the coverage line. With nothing prepared in the range the reply is fixed, without a
-    model call: NO_NOTES_IN_RANGE when the range has no release note at all (or no release), else NOTHING_PREPARED.
-    Without a model, or with no items to summarise, the items are listed plainly, each cited."""
+                 chat_model: BaseChatModel | None, product: str | None = None, overrides: Sequence[str] = (),
+                 can_prepare: bool = True) -> Answer:
+    """The answer, opening with the product (its label) and the coverage line. With nothing prepared in the range the
+    reply is fixed, without a model call: NO_NOTES_IN_RANGE when the range has no release note at all (or no release),
+    else NOTHING_PREPARED, or NOT_AVAILABLE for a product whose notes can't be prepared. Without a model, or with no
+    items to summarise, the items are listed plainly, each cited."""
+    about = product_line(product, overrides) if product else ""
     if not coverage.prepared:
-        text = NOTHING_PREPARED if coverage.not_prepared else NO_NOTES_IN_RANGE.format(low=query.low, high=query.high)
+        fixed = (NO_NOTES_IN_RANGE if not coverage.not_prepared else NOTHING_PREPARED if can_prepare
+                 else NOT_AVAILABLE)
+        text = fixed.format(product=f"{product} " if product else "", low=query.low, high=query.high)
+        if overrides:
+            text = f"{about}\n\n{text}"
         return Answer(text=text, sources=[], retrieved=[], model_used=False)
     items = _ordered([i for i in items if _wanted(i, query.only)])
     docs = item_documents(items)
-    opening = coverage_line(coverage, query.low, query.high)
+    opening = " ".join(part for part in (about, coverage_line(coverage, query.low, query.high)) if part)
     if chat_model is not None and items:
         try:
-            reply = _chain(chat_model).invoke(_inputs(query, items, platforms, opening))
+            reply = _chain(chat_model).invoke(_inputs(query, items, platforms, opening, product))
         except ClaudeIncomplete as error:
             if error.reason != "max_tokens":
                 raise
@@ -316,7 +335,7 @@ COMPARISON_PROMPT = ChatPromptTemplate.from_messages([
         "- The coverage line is shown above your answer: don't repeat it.\n"
         "- End with this line: Ask e.g. '{hint}' for the full list of one area.",
     ),
-    ("human", "Releases compared: after {low} up to {high}.\nCoverage: {coverage}\n{focus}\nItems:\n\n{items}"),
+    ("human", "{product}Releases compared: after {low} up to {high}.\nCoverage: {coverage}\n{focus}\nItems:\n\n{items}"),
 ])
 
 
@@ -337,7 +356,8 @@ def _focus(query: ComparisonQuery) -> str:
     return "\n".join(lines)
 
 
-def _inputs(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, opening: str) -> dict:
+def _inputs(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, opening: str,
+            product: str | None = None) -> dict:
     compact = len(items) > COMPACT_ABOVE
     full_areas = topic_areas(query.topic) if compact else set()
 
@@ -350,6 +370,7 @@ def _inputs(query: ComparisonQuery, items: list[Item], platforms: PlatformDiff, 
     return {
         "caveat": "\n".join(platform_notice(platforms, query.low, query.high)),
         "hint": f"{_hint_area(items)} changes between {query.low} and {query.high}",
+        "product": f"Product: {product}\n" if product else "",
         "low": query.low,
         "high": query.high,
         "coverage": opening,

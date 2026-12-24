@@ -49,7 +49,7 @@ EXTRACTION_VERSION = 2
 
 CS_DOC_TYPE = "cs-release-notes"
 
-# Release notes are extracted, and a comparison without a product filter compares, for this product only.
+# Release notes are extracted (so versions can be compared) for this product only.
 DEFAULT_COMPARISON_PRODUCT = "content-management"
 
 # Content Server notes that cover several master versions, by folder version.

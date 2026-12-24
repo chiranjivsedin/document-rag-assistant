@@ -197,10 +197,11 @@ function Answer({ turnId, response, versionChosen, showTechnical }: {
 
   const hint = versionChosen ? null : versionHint(response);
   const seconds = (response.elapsed_ms / 1000).toFixed(1);
-  const meta =
-    response.model_used === false
-      ? `From the prepared release-note changes${showTechnical ? " (no model call)" : ""} in ${seconds} s`
-      : `Answered ${showTechnical ? `by ${response.model} ` : ""}in ${seconds} s`;
+  // A fixed reply (which product is meant, or no release notes for it): nothing was compared.
+  const nothingCompared = response.model_used === false && !response.comparison?.versions_covered.length;
+  const listed = `From the prepared release-note changes${showTechnical ? " (no model call)" : ""} in ${seconds} s`;
+  const written = `Answered ${showTechnical ? `by ${response.model} ` : ""}in ${seconds} s`;
+  const meta = nothingCompared ? "" : response.model_used === false ? listed : written;
 
   if (response.no_answer) {
     return (
@@ -288,7 +289,7 @@ function Answer({ turnId, response, versionChosen, showTechnical }: {
           </h3>
         </div>
         <SearchedFor question={response.standalone_question} />
-        {response.comparison && (
+        {response.comparison && !nothingCompared && (
           <p className="hint answer-scope">
             Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}
             {response.comparison.versions_covered.length === 1 ? "release" : "releases"})

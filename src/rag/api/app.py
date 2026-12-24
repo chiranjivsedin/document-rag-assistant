@@ -44,7 +44,9 @@ from rag.auth.manage import UserAdmin
 from rag.auth.sessions import Authenticator
 from rag.auth.store import UserStore
 from rag.comparison.answer import Coverage
-from rag.comparison.model import DEFAULT_COMPARISON_PRODUCT, extraction_fingerprint
+from rag.comparison.followup import keeps_versions
+from rag.comparison.model import extraction_fingerprint
+from rag.comparison.product import ProductChoice
 from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
 from rag.comparison.store import ChangeStore
 from rag.config import Settings, get_settings
@@ -62,6 +64,8 @@ from rag.service import (
     build_change_store,
     build_services,
     compare,
+    comparison_product,
+    direct_comparison,
     known_versions,
     product_names,
     release_note_versions,
@@ -168,7 +172,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     def chat(request: ChatRequest) -> ChatResponse:
         """Answer a question from the indexed documents, optionally limited to a product, version, document type
         and extra tags. A question comparing two versions ("what changed between 16.2 and 24.4?") is answered from
-        the release notes' extracted changes instead, honouring only the product filter."""
+        the release notes' extracted changes instead, honouring only the product filter; without one, the product
+        named in the question counts, and the reply asks for the product when it isn't clear."""
         started = time.monotonic()
         comparison: dict | None = None  # for the log: the range, then also what the comparison covered
         history = history_of(request)
@@ -197,20 +202,34 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         info: ComparisonInfo | None = None
         try:
             question = request.question
-            if history and settings.follow_ups:
+            direct = direct_comparison(get_tags, question, history)
+            if direct is None and history and settings.follow_ups:
                 rewrite = standalone_question(get_services(), question, history, follow_up_products())
-                if rewrite.rewritten:
+                if rewrite.rewritten and (not looks_like_comparison(question) or keeps_versions(
+                        question, rewrite.question, known_versions(get_tags()))):
                     question = rewritten = rewrite.question
             # Only a question shaped like a comparison needs the master Version list.
-            versions = known_versions(get_tags()) if looks_like_comparison(question) else []
-            query = parse_comparison(question, versions)
+            versions = known_versions(get_tags()) if direct or looks_like_comparison(question) else []
+            query = direct.query if direct else parse_comparison(question, versions)
             if query is not None:
+                typed, context = (direct.typed, direct.context) if direct else (request.question, question)
                 comparison = {"from": query.low, "to": query.high}
-                result, coverage = compare_versions(query, request.product or DEFAULT_COMPARISON_PRODUCT, versions)
+                choice = comparison_product(get_tags(), get_change_store, request.product, typed, context, query)
+                if choice.clarification is not None:
+                    # The reply asks about the question as typed: showing a rewrite of it would only confuse.
+                    comparison["clarification"] = choice.reason
+                    elapsed = elapsed_ms()
+                    record("clarification", 200, elapsed, answer=choice.clarification)
+                    return ChatResponse(answer=choice.clarification, no_answer=False, sources=[],
+                                        model=settings.llm_model, model_used=False, elapsed_ms=elapsed)
+                if direct:
+                    rewritten = direct.shown
+                result, coverage = compare_versions(query, choice, versions)
+                comparison["product"] = choice.code
                 info = ComparisonInfo(
                     from_version=query.low, to=query.high, versions_covered=coverage.prepared,
                     versions_missing=[v for v in coverage.versions if v not in coverage.prepared])
-                comparison = {**info.model_dump(by_alias=True), "pending": coverage.pending,
+                comparison = {**comparison, **info.model_dump(by_alias=True), "pending": coverage.pending,
                               "items_given": len(result.retrieved), "items_cited": len(result.sources)}
             else:
                 chosen = any(code for codes in (request.tags or {}).values() for code in codes)
@@ -256,13 +275,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             logger.warning("Product list unavailable for checking a follow-up (%s)", type(error).__name__)
             return []
 
-    def compare_versions(query: ComparisonQuery, product: str, versions: list[str]) -> tuple[Answer, Coverage]:
+    def compare_versions(query: ComparisonQuery, product: ProductChoice, versions: list[str]) -> tuple[Answer, Coverage]:
         """A comparison from the extracted changes. Which releases have a release note, and which notes changed
         since they were prepared, comes from the document library's records (no file is read)."""
         store = get_change_store()
         present, pending = release_note_versions(
-            get_library().list(), store.prepared_files(), extraction_fingerprint(settings.extraction_model), product)
-        return compare(get_services(), store, query, product, versions, present, pending)
+            get_library().list(), store.prepared_files(), extraction_fingerprint(settings.extraction_model),
+            product.code)
+        return compare(get_services(), store, query, product.code, versions, present, pending,
+                       label=product.label, overrides=product.overrides)
 
     @app.post(
         "/documents/ingest",

@@ -87,7 +87,8 @@ class ChatResponse(BaseModel):
     model: str
     model_used: bool = Field(
         default=True, description="False when no model wrote the answer: a version comparison listed from its "
-                                  "prepared changes (LLM_PROVIDER=ollama), or its fixed 'not prepared' reply")
+                                  "prepared changes (LLM_PROVIDER=ollama), or a fixed reply (nothing prepared, or a "
+                                  "question back about the product)")
     elapsed_ms: int
     comparison: ComparisonInfo | None = Field(
         default=None, description="Set when the question compared two versions (answered from the release notes' "

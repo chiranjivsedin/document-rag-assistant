@@ -671,6 +671,26 @@ describe("ChatPage: filters from the master lists", () => {
     expect(screen.queryByText(/Answered by/)).toBeNull();
   });
 
+  it("shows a question back about the product as plain text, not as a comparison", async () => {
+    const text = "Which product do you want to compare?";
+    answer({ ...ANSWERED, answer: text, sources: [], comparison: null, model_used: false });
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("What changed between 16.2 and 24.4?");
+    await screen.findByText(text);
+    expect(container.textContent).not.toMatch(/Compared|prepared release-note changes|Answered|No version selected/);
+    expect(screen.queryByRole("region", { name: "Sources" })).toBeNull();
+  });
+
+  it("doesn't say versions were compared when the product has no release notes", async () => {
+    const text = "There are no Documentum release notes in the library for the releases after 16.2 up to 24.4.";
+    const none = { from: "16.2", to: "24.4", versions_covered: [], versions_missing: ["24.4"] };
+    answer({ ...ANSWERED, answer: text, sources: [], comparison: none, model_used: false });
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("What changed in Documentum between 16.2 and 24.4?");
+    await screen.findByText(text);
+    expect(container.textContent).not.toMatch(/Compared|prepared release-note changes/);
+  });
+
   it("hides distance when it is null", async () => {
     answer(COMPARISON);
     render(<ChatPage />, { wrapper });

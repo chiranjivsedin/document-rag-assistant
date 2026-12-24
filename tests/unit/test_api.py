@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import threading
 import time
@@ -959,7 +960,7 @@ def test_chat_comparison_returns_comparison_and_cited_sources(checks, tmp_path, 
     body = response.json()
     assert body["comparison"] == {"from": "22.4", "to": "24.4", "versions_covered": ["23.4", "24.4"],
                                   "versions_missing": ["23.1", "23.2", "23.3", "24.1", "24.2", "24.3"]}
-    assert body["answer"].startswith("Covers 8 releases after 22.4 up to 24.4; no release notes: 23.1, 23.2, 23.3, "
+    assert body["answer"].startswith("Product: Content Management. Covers 8 releases after 22.4 up to 24.4; no release notes: 23.1, 23.2, 23.3, "
                                      "24.2, 24.3; not prepared yet: 24.1\n")
     assert body["no_answer"] is False
     assert body["sources"] == [  # removed first, then new: numbered as the answer cites them
@@ -1004,6 +1005,152 @@ def test_chat_comparison_honours_the_product_filter(checks, tmp_path, fake_tags,
     assert body["comparison"] == {"from": "22.4", "to": "24.4", "versions_covered": [], "versions_missing": RANGE}
     assert body["sources"] == []
     assert body["model_used"] is False  # the fixed "nothing prepared" reply
+
+
+def dctm_row():
+    row = change_row("new", "24.1", "Webtop", "Webtop gains a new viewer.")
+    return dataclasses.replace(row, product="documentum", source=note_source("24.1", "documentum"))
+
+
+def read_products(changes):
+    """The products whose changes, coverage or platforms were read."""
+    return {call[1] for call in changes.asked if len(call) > 1}
+
+
+def test_chat_comparison_uses_the_product_named_in_the_question(checks, tmp_path, fake_tags, fake_repository,
+                                                                 fake_index):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore([*ROWS, dctm_row()])
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    body = client.post("/chat", json={"question": "What changed in Documentum between 22.4 and 24.4?"}).json()
+    assert body["answer"].startswith("Product: Documentum. Covers ")
+    assert {source["product"] for source in body["sources"]} == {"documentum"}
+    assert read_products(changes) == {"documentum"}
+
+
+def test_chat_comparison_without_notes_for_the_named_product_says_so(checks, tmp_path, fake_tags, fake_repository,
+                                                                      fake_index):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore(ROWS)
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    body = client.post("/chat", json={"question": "What changed in Documentum between 22.4 and 24.4?"}).json()
+    assert body["answer"] == ("There are no Documentum release notes in the library for the releases after 22.4 up "
+                              "to 24.4.")
+    assert (body["sources"], body["model_used"]) == ([], False)
+    assert read_products(changes) == {"documentum"} and store.searches == []
+
+
+def test_chat_comparison_filter_beats_the_product_in_the_question(checks, tmp_path, fake_tags, fake_repository,
+                                                                   fake_index):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore([*ROWS, dctm_row()])
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    body = client.post("/chat", json={"question": "What changed in Documentum between 22.4 and 24.4?",
+                                      "product": CM}).json()
+    assert body["answer"].startswith("Product: Content Management, as set in the Product filter. Your question also "
+                                     "mentions Documentum: ")
+    assert read_products(changes) == {CM}
+
+
+@pytest.mark.parametrize("question, several_listed, says", [
+    (COMPARE, True, "Which product do you want to compare?"),
+    ("What changed in Content Management and Documentum between 22.4 and 24.4?", True, "more than one product"),
+    ("What changed in InfoArchive between 22.4 and 24.4?", True, "InfoArchive"),
+    ("What changed in InfoArchive between 22.4 and 24.4?", False, "InfoArchive"),
+    ("What changed in Foobar between 22.4 and 24.4?", False, "Foobar"),
+])
+def test_chat_comparison_asks_when_the_product_is_unclear(checks, tmp_path, fake_tags, fake_repository, fake_index,
+                                                          question, several_listed, says):
+    if several_listed:
+        fake_tags.add_value("product", "documentum", "Documentum")
+    log = tmp_path / "questions.jsonl"
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, FakeChangeStore(ROWS),
+                                      settings=dataclasses.replace(SETTINGS, question_log=str(log)))
+    body = client.post("/chat", json={"question": question}).json()
+    assert says in body["answer"] and "Content Management" in body["answer"]
+    assert (body["sources"], body["comparison"], body["model_used"], body["no_answer"]) == ([], None, False, False)
+    assert store.searches == []
+    entry = json.loads(log.read_text(encoding="utf-8"))
+    assert entry["outcome"] == "clarification" and entry["comparison"]["clarification"]
+
+
+GARBLED = "What changed in Document Generation between 23.1 and 24.4?"  # what a small model made of a clear question
+
+
+def test_chat_complete_comparison_is_never_rewritten(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore([*ROWS, dctm_row()])
+    model = rewriter(GARBLED)
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes, rewrite=model)
+    history = [{"question": "What changed in Content Management between 23.1 and 24.4?", "answer": "Facets."}]
+    body = client.post("/chat", json={"question": "What changed in Documentum between 22.4 and 24.4?",
+                                      "history": history}).json()
+    assert model.prompts == [] and body["standalone_question"] is None
+    assert (body["comparison"]["from"], body["comparison"]["to"]) == ("22.4", "24.4")
+    assert read_products(changes) == {"documentum"}
+
+
+def test_chat_comparison_without_a_product_follows_the_conversation(checks, tmp_path, fake_tags, fake_repository,
+                                                                     fake_index):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore([*ROWS, dctm_row()])
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    history = [{"question": "What changed in Documentum between 23.4 and 24.4?", "answer": "Webtop."}]
+    body = client.post("/chat", json={"question": COMPARE, "history": history}).json()
+    assert body["answer"].startswith("Product: Documentum. ")
+    assert read_products(changes) == {"documentum"}
+
+
+def test_chat_rewrite_that_changes_the_stated_versions_is_refused(checks, tmp_path, fake_tags, fake_repository,
+                                                                  fake_index):
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, FakeChangeStore(ROWS),
+                                  rewrite=rewriter("What changed in search between 23.4 and 24.4?"))
+    history = [{"question": "What is new in search in 23.4?", "answer": "Facets."}]
+    body = client.post("/chat", json={"question": "What changed in it between 22.4 and 24.4?",
+                                      "history": history}).json()
+    assert (body["comparison"]["from"], body["comparison"]["to"]) == ("22.4", "24.4")
+    assert body["standalone_question"] is None
+
+
+def test_chat_comparison_unlisted_product_beats_a_rewrite(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, FakeChangeStore(ROWS),
+                                  rewrite=rewriter("What changed in Content Management between 22.4 and 24.4?"))
+    history = [{"question": "What changed in Content Management between 22.4 and 24.4?", "answer": "Facets."}]
+    body = client.post("/chat", json={"question": "And between those for InfoArchive?", "history": history}).json()
+    assert "InfoArchive" in body["answer"] and body["sources"] == []
+    assert body["standalone_question"] is None
+
+
+@pytest.mark.parametrize("follow_ups", [True, False])
+def test_chat_comparison_continues_after_naming_the_product(checks, tmp_path, fake_tags, fake_repository, fake_index,
+                                                            follow_ups):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore([*ROWS, dctm_row()])
+    model = rewriter("What changed between Documentum and 24.4?")  # what a small model made of "Documentum"
+    client, store = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes, rewrite=model,
+                                      settings=dataclasses.replace(SETTINGS, follow_ups=follow_ups))
+    history = []
+    for question in (COMPARE, "InfoArchive"):  # asked back twice: no product, then one that isn't listed
+        answer = client.post("/chat", json={"question": question, "history": history}).json()["answer"]
+        assert answer.endswith("To compare 22.4 with 24.4, reply with a product's name or choose it in the Product "
+                               "filter.")
+        history.append({"question": question, "answer": answer})
+    body = client.post("/chat", json={"question": "Documentum", "history": history}).json()
+    assert body["answer"].startswith("Product: Documentum. ")
+    assert body["standalone_question"] == "Documentum: What changed between 22.4 and 24.4?"
+    assert {source["product"] for source in body["sources"]} == {"documentum"}
+    assert read_products(changes) == {"documentum"} and store.searches == [] and model.prompts == []
+
+
+def test_chat_filter_beats_the_product_in_a_reply(checks, tmp_path, fake_tags, fake_repository, fake_index):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    changes = FakeChangeStore([*ROWS, dctm_row()])
+    client, _ = comparison_client(tmp_path, fake_tags, fake_repository, fake_index, changes)
+    asked = client.post("/chat", json={"question": COMPARE}).json()["answer"]
+    body = client.post("/chat", json={"question": "Documentum", "product": CM,
+                                      "history": [{"question": COMPARE, "answer": asked}]}).json()
+    assert body["answer"].startswith("Product: Content Management, as set in the Product filter.")
+    assert read_products(changes) == {CM}
 
 
 def test_chat_comparison_mentions_pending_reextraction(checks, tmp_path, fake_tags, fake_repository, fake_index):
@@ -1084,7 +1231,8 @@ def test_question_log_records_comparison_from_chat(checks, tmp_path, fake_tags, 
                                   settings=settings)
     body = client.post("/chat", json={"question": COMPARE, "version": "16.2"}).json()
     [entry] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    assert entry["comparison"] == {**body["comparison"], "pending": [], "items_given": 2, "items_cited": 2}
+    assert entry["comparison"] == {**body["comparison"], "product": CM, "pending": [], "items_given": 2,
+                                   "items_cited": 2}
     assert (entry["outcome"], entry["status"], entry["version"], entry["answer"]) == (
         "answered", 200, "16.2", body["answer"])
     assert [(p["n"], p["source"], p["distance"], p["cited"]) for p in entry["passages"]] == [

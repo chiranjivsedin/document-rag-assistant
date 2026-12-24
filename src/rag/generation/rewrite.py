@@ -7,7 +7,8 @@ whenever something is off, so a bad rewrite can make a follow-up no better, neve
 - the model fails, times out, or replies with nothing, several lines or something far longer than a question;
 - the reply names a version or a product (from the master list) that is in neither the question nor the conversation;
 - the question names its own version or product and the reply adds others from the conversation (a new topic must not
-  inherit the old one), unless the question compares ("since", "compared with", ...).
+  inherit the old one), unless the question compares ("since", "compared with", ...);
+- the reply replaces the product the question names with another one.
 """
 
 import logging
@@ -117,6 +118,8 @@ def _problem(question: str, candidate: str, history: Sequence[ConversationTurn],
             return f"invented {kind}"
         if asked and not relating and named - asked:
             return f"kept the question's {kind}"
+        if kind == "product" and asked - named and named - asked:
+            return "replaced the question's product"
     return None
 
 

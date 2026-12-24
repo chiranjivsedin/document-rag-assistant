@@ -111,6 +111,12 @@ def test_a_product_from_nowhere_rejects_the_rewrite():
     assert (result.rewritten, result.reason) == (False, "invented product")
 
 
+def test_a_rewrite_never_replaces_the_product_the_question_names():
+    question = "What changed in InfoArchive between 24.4 and 25.2?"  # "between" lets the conversation in
+    result = condense(question, HISTORY, model("What changed in Documentum between 24.4 and 25.2?"), PRODUCTS)
+    assert (result.question, result.rewritten, result.reason) == (question, False, "replaced the question's product")
+
+
 def test_a_product_named_in_the_question_wins_over_the_conversation():
     # A new topic: the question names InfoArchive, so Documentum (and its version) must not be attached to it.
     result = condense("How do I install InfoArchive?", HISTORY,
