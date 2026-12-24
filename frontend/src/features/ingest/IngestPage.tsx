@@ -167,7 +167,7 @@ export function IngestPage({ pollIntervalMs = 2000 }: { pollIntervalMs?: number 
         <ul className="check-list">
           <li>New and changed files are read, split into passages and indexed.</li>
           <li>Unchanged files are skipped, so repeat runs are quick.</li>
-          <li>Files deleted from the folder are removed from the index.</li>
+          <li>Files deleted from the folder are removed from the index, unless their whole folder is empty or missing.</li>
           <li>PDF (with selectable text), Markdown and text files are supported.</li>
         </ul>
       </aside>

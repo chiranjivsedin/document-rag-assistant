@@ -22,9 +22,12 @@ import stat
 import time
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+
+from langchain_core.documents import Document
 
 from rag.ingestion.loaders import SUPPORTED_SUFFIXES, is_link, load_file
 
@@ -108,18 +111,18 @@ def clean_filename(original: str) -> str:
     return stem + suffix
 
 
-def check_content(path: Path, documents_dir: Path) -> None:
-    """Reject a saved upload that isn't what its extension says, or that ingestion couldn't read."""
+def check_content(path: Path, documents_dir: Path) -> list[Document]:
+    """Reject a saved upload that isn't what its extension says, or that ingestion couldn't read. Returns its text, as
+    ingestion will load it."""
     suffix = path.suffix.lower()
     if suffix == ".pdf":
         with path.open("rb") as file:
             if file.read(5) != b"%PDF-":
                 raise InvalidDocument("This file is not a PDF.")
         try:
-            load_file(path, documents_dir)  # exactly what ingestion will do with it
+            return load_file(path, documents_dir)  # exactly what ingestion will do with it
         except Exception:
             raise InvalidDocument("This PDF can't be read; it may be damaged or password-protected.") from None
-        return
     data = path.read_bytes()
     if b"\x00" in data:
         raise InvalidDocument("This file is not plain text.")
@@ -127,6 +130,7 @@ def check_content(path: Path, documents_dir: Path) -> None:
         data.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise InvalidDocument("Text and Markdown files must be saved as UTF-8.") from None
+    return load_file(path, documents_dir)
 
 
 class DocumentStorage:
@@ -191,8 +195,8 @@ class DocumentStorage:
             raise UnsafePath(f"{source!r} has {links} hard links")
         return path
 
-    def save(self, stream: BinaryIO, source: str) -> SavedFile:
-        """Write `stream` to `source`, all or nothing.
+    def save(self, stream: BinaryIO, source: str, check: Callable[[list[Document]], None] | None = None) -> SavedFile:
+        """Write `stream` to `source`, all or nothing. `check` gets the file's text and may refuse it by raising.
 
         Raises DocumentTooLarge or InvalidDocument (nothing is left behind), or FileExistsError if a file
         already exists there (it is not touched).
@@ -203,7 +207,9 @@ class DocumentStorage:
             size, digest = self._copy(stream, temp)
             if size == 0:
                 raise InvalidDocument("The file is empty.")
-            check_content(temp, self.documents_dir)
+            pages = check_content(temp, self.documents_dir)
+            if check is not None:
+                check(pages)
             # Check again just before creating folders and linking, in case a folder became a link meanwhile.
             self.path_of(source)
             target.parent.mkdir(parents=True, exist_ok=True)

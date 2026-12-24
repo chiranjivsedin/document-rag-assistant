@@ -2139,6 +2139,20 @@ textarea {
   grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
   gap: 12px;
 }
+/* The file looks different from the choices: across the whole form, under the fields it is about. */
+.upload-mismatch {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.upload-mismatch li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.upload-mismatch .banner-body > .button {
+  margin-top: 12px;
+}
 .tag-choices {
   margin: 0;
   padding: 0;
@@ -2630,7 +2644,8 @@ textarea {
     padding-top: 0;
   }
 
-  .upload-tags {
+  .upload-tags,
+  .upload-mismatch {
     grid-row: auto;
   }
 

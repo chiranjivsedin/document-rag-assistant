@@ -12,6 +12,7 @@ import re
 import stat
 from collections import Counter
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -54,13 +55,30 @@ def is_link(path: Path) -> bool:
         return False
 
 
+@dataclass
+class FolderScan:
+    """What scan_folder() found. Paths other than `files` are relative to the documents folder, with forward slashes."""
+
+    files: list[Path] = field(default_factory=list)  # supported files, in a stable order
+    refused: list[str] = field(default_factory=list)  # links, and files with more than one hard link
+    unreadable: list[str] = field(default_factory=list)  # folders and entries that couldn't be read: the scan is
+    # incomplete, so a file that wasn't found may still be there
+
+    def is_refused(self, source: str) -> bool:
+        return any(source == path or source.startswith(f"{path}/") for path in self.refused)
+
+
 def iter_files(documents_dir: Path) -> Iterator[Path]:
-    """Supported files under documents_dir, in a stable order, skipping hidden ones.
+    """The files of scan_folder()."""
+    yield from scan_folder(documents_dir).files
+
+
+def scan_folder(documents_dir: Path) -> FolderScan:
+    """Supported files under documents_dir, skipping hidden ones.
 
     Never goes through a link (a symlink or a junction, to a folder or a file) and skips files with more than
-    one hard link: either could bring in a file from outside documents_dir. Each one skipped is logged, as is a
-    subfolder that can't be read. A file that is skipped counts as gone, so ingestion removes whatever it had
-    indexed from it.
+    one hard link: either could bring in a file from outside documents_dir. These are listed as `refused`, and
+    ingestion removes whatever it had indexed from them. Everything skipped or unreadable is logged.
 
     Raises DocumentsFolderUnreadable if documents_dir itself is missing or can't be listed, before anything is
     returned, so a misconfigured or inaccessible folder can never empty the index.
@@ -68,7 +86,8 @@ def iter_files(documents_dir: Path) -> Iterator[Path]:
     # documents_dir itself is configuration and is used wherever it points; only links inside it are refused.
     if not documents_dir.is_dir():
         raise DocumentsFolderUnreadable(f"The documents folder {documents_dir} doesn't exist or isn't a folder")
-    found: list[Path] = []
+    scan = FolderScan()
+    relative = lambda path: path.relative_to(documents_dir).as_posix()  # noqa: E731
     folders = [documents_dir]
     while folders:
         folder = folders.pop()
@@ -79,6 +98,7 @@ def iter_files(documents_dir: Path) -> Iterator[Path]:
                 raise DocumentsFolderUnreadable(
                     f"The documents folder {documents_dir} can't be read: {error}") from error
             logger.warning("Not indexing %s: the folder can't be read (%s)", folder, error)
+            scan.unreadable.append(relative(folder))
             continue
         for path in entries:
             if path.name.startswith("."):
@@ -86,18 +106,27 @@ def iter_files(documents_dir: Path) -> Iterator[Path]:
             try:
                 if is_link(path):
                     logger.warning("Not indexing %s: it is a link, which may lead outside the documents folder", path)
+                    scan.refused.append(relative(path))
                 elif path.is_dir():
                     folders.append(path)
-                elif path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES:
-                    links = path.stat().st_nlink
+                elif path.suffix.lower() in SUPPORTED_SUFFIXES or not path.is_file():
+                    info = path.stat()  # raises what is_dir() and is_file() hide, e.g. access denied
+                    if not stat.S_ISREG(info.st_mode):
+                        continue
+                    links = info.st_nlink
                     if links > 1:
                         logger.warning("Not indexing %s: it has %d hard links, so the same file may also be "
                                        "outside the documents folder", path, links)
+                        scan.refused.append(relative(path))
                     else:
-                        found.append(path)
+                        scan.files.append(path)
+            except FileNotFoundError:
+                continue  # deleted since its folder was listed
             except OSError as error:
                 logger.warning("Not indexing %s: %s", path, error)
-    yield from sorted(found)
+                scan.unreadable.append(relative(path))
+    scan.files.sort()
+    return scan
 
 
 def load_file(path: Path, documents_dir: Path) -> list[Document]:
@@ -106,16 +135,22 @@ def load_file(path: Path, documents_dir: Path) -> list[Document]:
     metadata = file_metadata(path, documents_dir)
     suffix = path.suffix.lower()
     if suffix == ".pdf":
-        pages = [(number, (page.extract_text() or "").strip())
+        pages = [(number, storable_text(page.extract_text() or "").strip())
                  for number, page in enumerate(PdfReader(path).pages, start=1)]
         pages = [(number, text) for number, text in pages if text]  # pages without a text layer (scans) are skipped
         texts = drop_running_headers([text for _, text in pages])
         return [Document(page_content=text, metadata={**metadata, "page": number})
                 for (number, _), text in zip(pages, texts) if text]
     if suffix in (".md", ".txt"):
-        text = path.read_text(encoding="utf-8-sig", errors="replace").strip()
+        text = storable_text(path.read_text(encoding="utf-8-sig", errors="replace")).strip()
         return [Document(page_content=text, metadata={**metadata, "page": None})] if text else []
     raise ValueError(f"Unsupported file type: {path.name}")
+
+
+def storable_text(text: str) -> str:
+    """The text without what PostgreSQL can't store: NUL characters and half surrogate pairs, both of which some PDFs'
+    fonts produce."""
+    return text.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
 
 
 def drop_running_headers(pages: list[str]) -> list[str]:

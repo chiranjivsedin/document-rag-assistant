@@ -1,5 +1,9 @@
+from contextlib import contextmanager
+from dataclasses import replace
+
 import pytest
 from langchain_core.documents import Document
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from rag import service
@@ -27,10 +31,10 @@ class FakeStore:
         self.searches.append({"query": query, "k": k, "filter": filter})
         return self.results
 
-    def add_documents(self, docs):
-        self.added.extend(docs)
+    def replace(self, source, passages, vectors):
+        self.added.extend(passages)
 
-    def delete(self, filter):
+    def delete(self, source):
         pass
 
 
@@ -47,12 +51,10 @@ def test_build_services_wires_store_and_chat_model(monkeypatch):
     built = build_services(SETTINGS)
     # With Ollama, follow-ups are rewritten by the answering model itself: no second model to load.
     assert built == Services(settings=SETTINGS, store="store(embeddings)", chat_model="chat model",
-                             keyword_search="keyword search", rewrite_model="chat model")
+                             keyword_search="keyword search", rewrite_model="chat model", embeddings="embeddings")
 
 
 def test_build_services_builds_a_rewrite_model_only_when_it_differs_or_with_follow_ups_on(monkeypatch):
-    from dataclasses import replace
-
     monkeypatch.setattr(service, "get_embeddings", lambda settings: "embeddings")
     monkeypatch.setattr(service, "get_vector_store", lambda settings, embeddings: "store")
     monkeypatch.setattr(service, "get_keyword_search", lambda settings: None)
@@ -100,21 +102,33 @@ def test_build_services_for_claude_adds_a_patient_comparison_model(monkeypatch):
 
 
 def test_run_ingest_compares_against_what_is_already_indexed(tmp_path, monkeypatch):
+    """Under the lock: a run in another process can't store anything between the lookup and this run's own work."""
     (tmp_path / "acme" / "1.0" / "release-notes").mkdir(parents=True)
     (tmp_path / "acme" / "1.0" / "release-notes" / "notes.md").write_text("Feature X is new.", encoding="utf-8")
     lookups = []
 
     def fake_indexed_files(database_url, table):
-        lookups.append((database_url, table))
-        return {"acme/1.0/old.md": ("hash", SETTINGS.embedding_model)}
+        lookups.append((database_url, table, held[-1]))
+        return {"acme/1.0/release-notes/old.md": ("hash", SETTINGS.embedding_model)}
 
     monkeypatch.setattr(service, "indexed_files", fake_indexed_files)
     store = FakeStore()
-    report = run_ingest(services_with(store), tmp_path)
+    held = []
 
-    assert lookups == [(SETTINGS.database_url, "chunks")]
+    @contextmanager
+    def fake_open_passages(settings):
+        held.append(True)
+        yield store
+        held.append(False)
+
+    monkeypatch.setattr(service, "open_passages", fake_open_passages)
+    embeddings = DeterministicFakeEmbedding(size=3)
+    report = run_ingest(replace(services_with(store), embeddings=embeddings), tmp_path)
+
+    assert lookups == [(SETTINGS.database_url, "chunks", True)]
+    assert held == [True, False]
     assert report.added == ["acme/1.0/release-notes/notes.md"]
-    assert report.removed == ["acme/1.0/old.md"]
+    assert report.removed == ["acme/1.0/release-notes/old.md"]
     assert report.chunks_stored == len(store.added) == 1
 
 

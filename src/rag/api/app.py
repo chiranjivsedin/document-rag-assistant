@@ -58,6 +58,7 @@ from rag.generation.conversation import ConversationTurn
 from rag.generation.llm import Answer
 from rag.generation.prompts import NO_ANSWER
 from rag.health import check_services
+from rag.ingestion.passages import IngestionRunning
 from rag.ingestion.pipeline import IngestReport
 from rag.question_log import QuestionLog, log_entry
 from rag.retrieval.scope import SearchScope, choose_scope, question_replied_to, rewrite_fits
@@ -450,6 +451,8 @@ def build_auth(settings: Settings) -> Authenticator:
 
 def failure_message(error: Exception) -> str:
     """A client-safe reason for a failed ingestion run."""
+    if isinstance(error, IngestionRunning):
+        return str(error)
     failure = backend_failure(error)
     return failure[1] if failure else INGEST_FAILED
 
@@ -487,6 +490,8 @@ def _job_body(job: IngestJob) -> IngestJobResponse:
             unchanged=report.unchanged,
             removed=report.removed,
             no_text=report.no_text,
+            failed=[{"source": source, "reason": reason} for source, reason in report.failed.items()],
+            kept=report.kept,
             chunks_stored=report.chunks_stored,
         ),
         error=job.error,

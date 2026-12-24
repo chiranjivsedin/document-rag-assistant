@@ -8,12 +8,15 @@ by its IndexingTracker (rag.dms.tracking), indexes it and records the outcome.
 import logging
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from langchain_core.documents import Document
+
 from rag.config import Settings
+from rag.dms.classification import ClassificationMismatch, find_mismatches
 from rag.dms.index import IndexAccess, index_access
 from rag.dms.repository import DocumentRecord, DocumentRepository, DuplicateDocument, NewDocument
 from rag.dms.storage import CONTENT_TYPES, DocumentStorage, InvalidDocument, check_folder_name, clean_filename
@@ -85,18 +88,20 @@ class DocumentLibrary:
             return source in self._uploading
 
     def upload(self, stream: BinaryIO, filename: str, product: str, version: str, doc_type: str,
-               extra_tags: Sequence[int] = ()) -> DocumentRecord:
+               extra_tags: Sequence[int] = (), check_classification: bool = False) -> DocumentRecord:
         """Store an uploaded file and record it as pending, with its extra tags (tag value ids).
 
         product, version and doc_type must be active codes of their master lists, and the extra tags active values
         of extra categories (one per single-value category). Raises InvalidDocument (including DocumentTooLarge and
-        NotInMasterList) or DocumentExists, leaving nothing behind.
+        NotInMasterList) or DocumentExists, leaving nothing behind. With `check_classification`, also
+        ClassificationMismatch when the file looks like something else (rag.dms.classification).
         """
         product = check_folder_name(product, "product")
         version = check_folder_name(version, "version")
         doc_type = check_folder_name(doc_type, "doc_type")
         extra_tags = list(dict.fromkeys(extra_tags))
-        self._check_master_data({"product": product, "version": version, "doc_type": doc_type}, extra_tags)
+        chosen = {"product": product, "version": version, "doc_type": doc_type}
+        self._check_master_data(chosen, extra_tags)
         stored_name = clean_filename(filename)
         source = self.storage.source_for(product, version, doc_type, stored_name)
         with self._uploading_lock:
@@ -104,7 +109,8 @@ class DocumentLibrary:
                 raise DocumentExists(source)  # the same path is being uploaded right now
             self._uploading.add(source)
         try:
-            document = self._store(stream, filename, source)
+            check = (lambda pages: self._check_classification(filename, pages, chosen)) if check_classification else None
+            document = self._store(stream, filename, source, check)
             if extra_tags:
                 self._tag_new_document(document, extra_tags)
             return document
@@ -112,11 +118,22 @@ class DocumentLibrary:
             with self._uploading_lock:
                 self._uploading.discard(source)
 
-    def _store(self, stream: BinaryIO, filename: str, source: str) -> DocumentRecord:
+    def _check_classification(self, filename: str, pages: Sequence[Document], chosen: dict[str, str]) -> None:
+        try:
+            mismatches = find_mismatches(_display_name(filename, filename), [page.page_content for page in pages],
+                                         chosen, self.tag_lists())
+        except Exception as error:  # only a help for the administrator: it never stands in the way of an upload
+            logger.warning("Couldn't compare %s with its product, version and type", filename, exc_info=error)
+            return
+        if mismatches:
+            raise ClassificationMismatch(mismatches)
+
+    def _store(self, stream: BinaryIO, filename: str, source: str,
+               check: Callable[[list[Document]], None] | None = None) -> DocumentRecord:
         if self.repository.get_by_source(source) is not None or self.storage.exists(source):
             raise DocumentExists(source)
         try:
-            saved = self.storage.save(stream, source)
+            saved = self.storage.save(stream, source, check)
         except FileExistsError:
             raise DocumentExists(source) from None  # another upload got there first
         except OSError as error:
@@ -240,9 +257,8 @@ class DocumentLibrary:
         """Permanently delete a document: its file, then its passages in the index, then its record.
 
         This order keeps every failure safe to retry. If the file can't be deleted (for example it is open
-        in another program), nothing has changed. If the passages can't be removed, the file is gone, so
-        the next ingestion run removes them anyway. The record goes last, so the document stays listed
-        (and can be deleted again) until everything else is gone. Raises DeletionFailed if a step fails.
+        in another program), nothing has changed. The record goes last, so if the passages can't be removed
+        the document stays listed, and can be deleted again, until everything else is gone. Raises DeletionFailed if a step fails.
         """
         document = self.get(document_id)
         steps = DeletionSteps()

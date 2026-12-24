@@ -659,6 +659,34 @@ def test_upload_refuses_a_code_not_in_the_list(tagged, tmp_path, field, value, m
     assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
 
 
+def test_a_likely_mismatch_is_a_warning_the_administrator_can_override(tagged, tmp_path, fake_repository):
+    """Asked to check, the server stores nothing until the administrator has decided; the values are never changed."""
+    name = "Content Server 26.4 - Installation Guide.md"
+    refused = post_tagged(tagged, filename=name, check_classification="true")
+    assert refused.status_code == 409
+    assert refused.json() == {
+        "detail": "This file may not match the product, version or document type you chose.",
+        "mismatches": [
+            {"field": "version", "message": "Version: you chose 24.4, but the file name says 26.4.", "suggested": "26.4"},
+            {"field": "doc_type", "suggested": "installation-guide",
+             "message": "Document type: you chose Release notes, but the file name says Installation guide."}]}
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == [] and fake_repository.rows == {}
+
+    confirmed = post_tagged(tagged, filename=name)
+    assert confirmed.status_code == 201
+    assert confirmed.json()["source"] == f"content-management/24.4/release-notes/{name}"
+
+
+def test_a_matching_upload_is_stored_at_once_when_checked(tagged):
+    response = post_tagged(tagged, filename="Content Server 24.4 Release Notes.md", check_classification="true")
+    assert response.status_code == 201
+
+
+def test_a_failing_check_never_blocks_an_upload(tagged, monkeypatch):
+    monkeypatch.setattr("rag.dms.library.find_mismatches", lambda *args: 1 / 0)
+    assert post_tagged(tagged, filename="Guide 26.4.md", check_classification="true").status_code == 201
+
+
 def test_upload_refuses_a_retired_code(tagged, fake_tags, tmp_path):
     fake_tags.update_value(fake_tags.value("version", "24.4").id, active=False)
     response = post_tagged(tagged)

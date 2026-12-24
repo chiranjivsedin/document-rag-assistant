@@ -26,10 +26,12 @@ from rag.api.schemas import (
     DocumentTagBody,
     DocumentTagsRequest,
     ErrorResponse,
+    MismatchResponse,
     IngestConflictResponse,
     UploadedDocumentResponse,
 )
 from rag.config import Settings
+from rag.dms.classification import ClassificationMismatch
 from rag.dms.library import (
     DeletionFailed,
     DocumentExists,
@@ -68,7 +70,7 @@ def document_routes(settings: Settings, get_library: Callable[[], DocumentLibrar
         "",
         status_code=201,
         response_model=UploadedDocumentResponse,
-        responses={400: {"model": ErrorResponse}, 409: {"model": ErrorResponse}, 413: {"model": ErrorResponse},
+        responses={400: {"model": ErrorResponse}, 409: {"model": MismatchResponse | ErrorResponse}, 413: {"model": ErrorResponse},
                    500: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
     )
     def upload_document(
@@ -78,7 +80,11 @@ def document_routes(settings: Settings, get_library: Callable[[], DocumentLibrar
         version: Annotated[str, Form(description="An active code of the Version master list")],
         doc_type: Annotated[str, Form(description="An active code of the Document type master list")],
         tag: Annotated[list[int] | None, Form(description="Extra tags: active tag value ids (repeat the field)")] = None,
-    ) -> UploadedDocumentResponse:
+        check_classification: Annotated[bool, Form(
+            description="Compare the file's name and first page with the values above first. If they look different the "
+                        "answer is 409 with `mismatches` and nothing is stored; send it again without this to keep them"
+        )] = False,
+    ) -> UploadedDocumentResponse | JSONResponse:
         """Store a file in the documents folder under product/version/doc_type, list it as pending, and start
         indexing it.
 
@@ -86,7 +92,11 @@ def document_routes(settings: Settings, get_library: Callable[[], DocumentLibrar
         """
         docs = library()
         try:
-            document = _backend(docs.upload, file.file, file.filename or "", product, version, doc_type, tag or [])
+            document = _backend(docs.upload, file.file, file.filename or "", product, version, doc_type, tag or [],
+                                check_classification)
+        except ClassificationMismatch as error:
+            return JSONResponse(status_code=409, content=MismatchResponse(
+                detail=str(error), mismatches=[dataclasses.asdict(m) for m in error.mismatches]).model_dump())
         except DocumentTooLarge as error:
             raise HTTPException(status_code=413, detail=str(error)) from None
         except InvalidDocument as error:

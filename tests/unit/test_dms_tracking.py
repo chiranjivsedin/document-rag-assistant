@@ -11,6 +11,8 @@ from rag.dms.library import DocumentLibrary
 from rag.dms.storage import DocumentStorage
 from rag.dms.tracking import FILE_MISSING, NO_TEXT
 from rag.ingestion.loaders import DocumentsFolderUnreadable
+from rag.ingestion.passages import IngestionRunning
+from rag.ingestion.pipeline import IngestReport
 
 MB = 1024 * 1024
 OUTAGE = "A model service or the database stopped responding. Check GET /health."
@@ -185,6 +187,33 @@ def test_files_put_in_the_folder_during_operation_are_adopted_after_a_run(librar
     assert (rows["acme/1.0/notes/scan-by-hand.md"].status, rows["acme/1.0/notes/scan-by-hand.md"].error) == (
         "failed", NO_TEXT)
     assert {r.origin for r in rows.values()} == {"folder"}
+
+
+def test_one_bad_file_fails_alone_with_its_own_reason(library, fake_repository, fake_index):
+    good, bad = upload(library, name="good.md"), upload(library, name="bad.md")
+    put(library, "acme/1.0/notes/bad-by-hand.md")
+    earlier = upload(library, name="earlier.md")
+    fake_repository._update(earlier.id, status="indexed", chunk_count=7)
+    fake_index.chunks = {good.source: ("h", 2), earlier.source: ("old", 7)}
+    by_hand = "acme/1.0/notes/bad-by-hand.md"
+    report = IngestReport(added=[good.source], failed={bad.source: "Damaged.", by_hand: "Damaged.",
+                                                       earlier.source: "Damaged. Its earlier passages are kept."})
+
+    library.tracker.run(lambda: report, failure_message=lambda error: OUTAGE)
+
+    assert fake_repository.rows[good.id].status == "indexed"
+    assert (fake_repository.rows[bad.id].status, fake_repository.rows[bad.id].error) == ("failed", "Damaged.")
+    assert fake_repository.get_by_source(by_hand).error == "Damaged."
+    # Still searchable with its earlier passages, so still indexed
+    assert (fake_repository.rows[earlier.id].status, fake_repository.rows[earlier.id].chunk_count) == ("indexed", 7)
+
+
+def test_documents_wait_when_another_process_is_already_indexing(library, fake_repository, fake_pipeline):
+    document = upload(library)
+    fake_pipeline.error = IngestionRunning()
+    with pytest.raises(IngestionRunning):
+        run(library, fake_pipeline)
+    assert (fake_repository.rows[document.id].status, fake_repository.rows[document.id].error) == ("pending", None)
 
 
 # A failed run

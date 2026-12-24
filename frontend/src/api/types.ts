@@ -48,6 +48,8 @@ export interface IngestReport {
   unchanged: string[];
   removed: string[];
   no_text: string[]; // files with no extractable text (e.g. scanned PDFs), skipped
+  failed: Array<{ source: string; reason: string }>; // files that couldn't be indexed; the others were
+  kept: string[]; // files not found whose passages were kept: their folder is missing, empty or unreadable
   chunks_stored: number;
 }
 
@@ -151,6 +153,13 @@ export interface DocumentRecord {
 
 export interface UploadedDocument extends DocumentRecord {
   ingest_job_id: string | null; // the indexing job this upload started; null when it couldn't start one
+}
+
+/** Where an upload looks different from the values chosen for it (a warning: the administrator decides). */
+export interface Mismatch {
+  field: "product" | "version" | "doc_type";
+  message: string;
+  suggested: string | null; // the code the file points at, when there is exactly one
 }
 
 export interface UploadFields {

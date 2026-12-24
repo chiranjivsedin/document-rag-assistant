@@ -29,6 +29,8 @@ const SUCCEEDED = job({
     unchanged: ["acme-dms/1.0/release-notes/release-notes.md", "acme-dms/2.0/release-notes/release-notes.md"],
     removed: ["acme-dms/0.9/old.md"],
     no_text: ["documentum/16.2/release-notes/scan.pdf"],
+    failed: [],
+    kept: [],
     chunks_stored: 42,
   },
 });
@@ -76,6 +78,7 @@ describe("IngestPage: a job that runs to the end", () => {
       "Unchanged2",
       "Removed1",
       "No text1",
+      "Failed0",
       "Chunks stored42",
     ]);
     expect(screen.getByRole("heading", { name: "Added (1)" })).toBeTruthy();
@@ -96,7 +99,7 @@ describe("IngestPage: a job that runs to the end", () => {
     const upToDate = job({
       status: "succeeded",
       finished_at: "2026-10-29T10:15:01.000Z",
-      report: { added: [], updated: [], unchanged: ["a.md"], removed: [], no_text: [], chunks_stored: 0 },
+      report: { added: [], updated: [], unchanged: ["a.md"], removed: [], no_text: [], failed: [], kept: [], chunks_stored: 0 },
     });
     api(json(job(), 202), json(upToDate));
     render(<IngestPage pollIntervalMs={10} />);
@@ -104,6 +107,18 @@ describe("IngestPage: a job that runs to the end", () => {
     expect(await screen.findByText("Everything was already up to date.")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /Added/ })).toBeNull();
     expect(screen.getByText("1 unchanged file")).toBeTruthy();
+  });
+
+  it("names each file that failed with its reason, and those kept though not found", async () => {
+    const report = { ...SUCCEEDED.report!, failed: [{ source: "a/1/notes/bad.pdf", reason: "It may be damaged." }],
+      kept: ["b/2/notes/away.pdf"] };
+    api(json(job(), 202), json({ ...SUCCEEDED, report }));
+    render(<IngestPage pollIntervalMs={10} />);
+    await clickIndex();
+    expect(await screen.findByRole("heading", { name: "Failed (1)" })).toBeTruthy();
+    expect(screen.getByText("a/1/notes/bad.pdf").closest("li")!.textContent).toContain("It may be damaged.");
+    expect(screen.getByText("1 file not found, still searchable")).toBeTruthy();
+    expect(screen.queryByText("Everything was already up to date.")).toBeNull();
   });
 
   it("shows progress while the job runs and blocks a second start", async () => {

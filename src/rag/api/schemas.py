@@ -120,6 +120,11 @@ class ChatResponse(BaseModel):
                                   "question: what was searched and answered. None = the question as asked")
 
 
+class FailedFileBody(BaseModel):
+    source: str
+    reason: str
+
+
 class IngestReportBody(BaseModel):
     """What one ingestion run did; each list holds paths relative to the documents folder."""
 
@@ -128,6 +133,9 @@ class IngestReportBody(BaseModel):
     unchanged: list[str]
     removed: list[str]
     no_text: list[str] = Field(description="Files with no extractable text (e.g. scanned PDFs), skipped")
+    failed: list[FailedFileBody] = Field(description="Files that couldn't be indexed; the rest of the run went on")
+    kept: list[str] = Field(description="Files that weren't found but whose passages were kept, because their folder is "
+                                        "missing, empty or couldn't be read")
     chunks_stored: int
 
 
@@ -143,6 +151,17 @@ class IngestJobResponse(BaseModel):
 class IngestConflictResponse(BaseModel):
     detail: str
     job_id: str = Field(description="The job that is already running")
+
+
+class MismatchBody(BaseModel):
+    field: Literal["product", "version", "doc_type"]
+    message: str
+    suggested: str | None = Field(description="The code the file points at, when there is exactly one in the list")
+
+
+class MismatchResponse(BaseModel):
+    detail: str
+    mismatches: list[MismatchBody]
 
 
 class DocumentTagBody(BaseModel):

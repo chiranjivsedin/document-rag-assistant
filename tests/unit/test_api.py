@@ -19,6 +19,7 @@ from rag.generation.conversation import ConversationTurn
 from rag.generation.llm import Answer
 from rag.generation.prompts import NO_ANSWER
 from rag.ingestion.loaders import DocumentsFolderUnreadable
+from rag.ingestion.passages import IngestionRunning
 from rag.ingestion.pipeline import IngestReport
 from rag.service import Services
 
@@ -588,7 +589,8 @@ def test_a_failed_build_is_retried_on_the_next_request(checks, monkeypatch):
 
 REPORT = IngestReport(added=["acme/2.0/release-notes/notes.md"], updated=["acme/1.0/release-notes/notes.md"],
                       unchanged=["acme/1.0/deprecated-features/list.md"], removed=["acme/0.9/old.md"],
-                      no_text=["acme/2.0/scan.pdf"], chunks_stored=4)
+                      no_text=["acme/2.0/scan.pdf"], failed={"acme/2.0/bad.pdf": "Damaged."},
+                      kept=["other/1.0/notes/away.md"], chunks_stored=4)
 EMBEDDING_MODEL_MISSING = ollama.ResponseError('{"error": "model nomic-embed-text not found"}', 404)
 
 
@@ -646,7 +648,8 @@ def test_ingest_starts_a_job_and_reports_success(checks, docs_settings, monkeypa
     assert body["report"] == {
         "added": ["acme/2.0/release-notes/notes.md"], "updated": ["acme/1.0/release-notes/notes.md"],
         "unchanged": ["acme/1.0/deprecated-features/list.md"], "removed": ["acme/0.9/old.md"],
-        "no_text": ["acme/2.0/scan.pdf"], "chunks_stored": 4,
+        "no_text": ["acme/2.0/scan.pdf"], "failed": [{"source": "acme/2.0/bad.pdf", "reason": "Damaged."}],
+        "kept": ["other/1.0/notes/away.md"], "chunks_stored": 4,
     }
     assert fake.calls == [(services, Path(docs_settings.documents_dir))]
     assert checks.calls == [(docs_settings, False)]  # ingest needs only the embedding model, as for ingest.py
@@ -706,6 +709,8 @@ UNAVAILABLE = "A model service or the database stopped responding. Check GET /he
     (ConnectionError("Failed to connect to Ollama."), UNAVAILABLE),
     (psycopg.OperationalError("password secret rejected"), UNAVAILABLE),
     (EMBEDDING_MODEL_MISSING, "The model service failed: model nomic-embed-text not found"),
+    (IngestionRunning(), "Another indexing run is already in progress (for example scripts/ingest.py). "
+                         "Try again when it has finished."),
     (RuntimeError("bug near postgresql://rag:secret@db"), "Ingestion failed unexpectedly; see the server log."),
     # The documents folder can't be listed: not reported as Ollama or the database being down
     (DocumentsFolderUnreadable("The documents folder C:\\secret\\docs can't be read: Access is denied"),

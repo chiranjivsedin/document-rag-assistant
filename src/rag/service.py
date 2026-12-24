@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from langchain_core.documents import Document
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_core.vectorstores import VectorStore
 
@@ -37,6 +38,7 @@ from rag.providers import (
     get_keyword_search,
     get_rewrite_model,
     get_vector_store,
+    open_passages,
 )
 from rag.retrieval.search import DEFAULT_K, Hybrid, KeywordSearch, Preference, retrieve
 
@@ -61,12 +63,14 @@ class Services:
     # Rewrites a follow-up question into a complete one (REWRITE_MODEL). None with FOLLOW_UPS off or when built only
     # for ingesting: every question is then searched as asked.
     rewrite_model: BaseChatModel | None = None
+    embeddings: Embeddings | None = None  # what the store searches with; ingestion embeds passages with it
 
 
 def build_services(settings: Settings, with_chat_model: bool = True) -> Services:
     """Connect to the vector store (creating its table on first use) and set up the chat model (with Claude, also
     the comparison model) and, with HYBRID_SEARCH, the keyword search."""
-    store = get_vector_store(settings, get_embeddings(settings))
+    embeddings = get_embeddings(settings)
+    store = get_vector_store(settings, embeddings)
     chat_model = get_chat_model(settings) if with_chat_model else None
     comparison_model = None
     if with_chat_model and settings.llm_provider == "anthropic":
@@ -78,7 +82,7 @@ def build_services(settings: Settings, with_chat_model: bool = True) -> Services
         rewrite_model = chat_model if same else get_rewrite_model(settings)
     return Services(settings=settings, store=store, chat_model=chat_model,
                     keyword_search=get_keyword_search(settings), comparison_model=comparison_model,
-                    rewrite_model=rewrite_model)
+                    rewrite_model=rewrite_model, embeddings=embeddings)
 
 
 def standalone_question(services: Services, question: str, history: Sequence[ConversationTurn],
@@ -100,10 +104,14 @@ def product_names(categories: Iterable[TagCategory]) -> list[str]:
 
 
 def run_ingest(services: Services, documents_dir: Path) -> IngestReport:
-    """Bring the store in line with documents_dir; files already stored unchanged are skipped."""
+    """Bring the store in line with documents_dir; files already stored unchanged are skipped.
+
+    Every way of indexing (the API's jobs and scripts/ingest.py) goes through here. Raises IngestionRunning when
+    another run is filling the same table, in this process or another."""
     settings = services.settings
-    indexed = indexed_files(settings.database_url, settings.vector_table)
-    return ingest(documents_dir, services.store, indexed, settings)
+    with open_passages(settings) as store:  # first the lock, so what is already indexed can't change after it is read
+        indexed = indexed_files(settings.database_url, settings.vector_table)
+        return ingest(documents_dir, store, indexed, settings, services.embeddings)
 
 
 def ask(

@@ -11,6 +11,7 @@ from pathlib import Path
 
 from rag.config import get_settings
 from rag.health import check_services
+from rag.ingestion.passages import IngestionRunning
 from rag.service import build_services, run_ingest
 
 
@@ -29,21 +30,28 @@ def main() -> int:
         return 1
 
     started = time.monotonic()
-    report = run_ingest(build_services(settings, with_chat_model=False), args.documents_dir)
+    try:
+        report = run_ingest(build_services(settings, with_chat_model=False), args.documents_dir)
+    except IngestionRunning as running:
+        print(running, file=sys.stderr)
+        return 1
 
     for label, sources in [
         ("Added", report.added),
         ("Updated", report.updated),
         ("Removed", report.removed),
         ("No text found (skipped)", report.no_text),
+        ("Not found, passages kept (its folder is missing, empty or unreadable)", report.kept),
     ]:
         for source in sources:
             print(f"{label}: {source}")
+    for source, reason in report.failed.items():
+        print(f"Failed: {source}: {reason}", file=sys.stderr)
     print(
         f"Done in {time.monotonic() - started:.1f}s: {len(report.added)} added, {len(report.updated)} updated, "
-        f"{len(report.unchanged)} unchanged, {len(report.removed)} removed, {report.chunks_stored} chunks stored."
+        f"{len(report.unchanged)} unchanged, {len(report.removed)} removed, {len(report.failed)} failed, {report.chunks_stored} chunks stored."
     )
-    return 0
+    return 1 if report.failed else 0
 
 
 if __name__ == "__main__":

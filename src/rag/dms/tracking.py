@@ -3,8 +3,8 @@
 An ingestion run indexes the whole documents folder with the existing pipeline, unchanged. Around it, the
 tracker:
 
-1. puts documents left "processing" by an interrupted run (e.g. a server restart) back to pending. Runs
-   never overlap: the API runs one ingestion job at a time, in a single process;
+1. puts documents left "processing" by an interrupted run (e.g. a server restart) back to pending. The
+   API runs one ingestion job at a time, in a single process;
 2. claims the documents waiting for indexing (pending, or failed by an earlier run, which are retried);
 3. runs the ingestion;
 4. finishes only the claimed documents, from the run's report: indexed with their chunk count, or failed
@@ -13,8 +13,9 @@ tracker:
 5. adopts files the run indexed that the library doesn't track yet (put in the folder by hand), where
    they are.
 
-If the ingestion fails, every claimed document is marked failed with the run's error, so none is left
-processing; the next run retries them.
+If the whole run fails (e.g. the database went away), every claimed document is marked failed with the run's error,
+so none is left processing; the next run retries them. If it can't start because another process is indexing
+(scripts/ingest.py), they stay pending. One file's problem fails only that document, with its own reason.
 """
 
 import logging
@@ -25,6 +26,7 @@ from rag.dms.index import IndexAccess
 from rag.dms.repository import DocumentRecord, DocumentRepository, NewDocument
 from rag.dms.storage import CONTENT_TYPES, DocumentStorage, UnsafePath
 from rag.ingestion.loaders import file_metadata, iter_files
+from rag.ingestion.passages import IngestionRunning
 from rag.ingestion.pipeline import IngestReport
 
 logger = logging.getLogger(__name__)
@@ -73,6 +75,9 @@ class IndexingTracker:
         claimed = self.repository.claim_for_indexing()
         try:
             report = ingest()
+        except IngestionRunning:
+            self._release_claims()  # nothing is wrong with them: they wait for the next run
+            raise
         except Exception as error:
             self._fail_claimed(claimed, failure_message(error))
             raise
@@ -87,7 +92,7 @@ class IndexingTracker:
 
     def _record(self, report: IngestReport, claimed: list[DocumentRecord]) -> None:
         indexed_now = set(report.added) | set(report.updated) | set(report.unchanged)
-        no_text = set(report.no_text)
+        problems = {**dict.fromkeys(report.no_text, NO_TEXT), **report.failed}
         counts = self.index.count_chunks(sorted(indexed_now)) if indexed_now else {}
 
         claimed_sources = set()
@@ -96,9 +101,10 @@ class IndexingTracker:
             if document.source in indexed_now:
                 self.repository.mark_indexed(document.id, counts.get(document.source, 0))
             else:
-                self.repository.mark_failed([document.id], NO_TEXT if document.source in no_text else FILE_MISSING)
+                self.repository.mark_failed([document.id], problems.get(document.source, FILE_MISSING))
 
-        # Documents indexed before this run: only a changed or vanished file changes them.
+        # Documents indexed before this run: only a changed or vanished file changes them. One that couldn't be
+        # indexed again keeps its earlier passages, so it stays indexed; the run's report names it.
         for source in sorted(set(report.updated) - claimed_sources):
             path = self.documents_dir / source
             try:
@@ -108,16 +114,16 @@ class IndexingTracker:
             self.repository.refresh_indexed(source, file_hash, size, counts.get(source, 0))
         self.repository.mark_missing(sorted(set(report.removed) - claimed_sources), FILE_MISSING)
 
-        self._adopt_from_report(indexed_now | no_text, no_text, counts)
+        self._adopt_from_report(indexed_now | problems.keys(), problems, counts)
 
-    def _adopt_from_report(self, seen: set[str], no_text: set[str], counts: dict[str, int]) -> None:
+    def _adopt_from_report(self, seen: set[str], problems: dict[str, str], counts: dict[str, int]) -> None:
         tracked = {document.source for document in self.repository.list_all()}
         for source in sorted(seen - tracked):
             new = self._untracked(self.documents_dir / source, tracked)
             if new is None:
                 continue
-            if source in no_text:
-                self.repository.adopt(new, error=NO_TEXT)
+            if source in problems:
+                self.repository.adopt(new, error=problems[source])
             else:
                 self.repository.adopt(new, chunk_count=counts.get(source, 0))
 

@@ -124,7 +124,7 @@ def test_a_failed_cleanup_still_reports_the_original_error(library, fake_reposit
 
 
 def test_a_file_system_error_while_saving(library, monkeypatch):
-    monkeypatch.setattr(library.storage, "save", lambda stream, source: (_ for _ in ()).throw(OSError("disk full")))
+    monkeypatch.setattr(library.storage, "save", lambda stream, source, check: (_ for _ in ()).throw(OSError("disk full")))
     with pytest.raises(StorageFailed, match="couldn't be stored"):
         upload(library)
 

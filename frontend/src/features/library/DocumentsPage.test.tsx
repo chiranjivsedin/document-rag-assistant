@@ -316,6 +316,46 @@ describe("upload", () => {
     expect(screen.getByText("Choose a file…")).toBeTruthy(); // the file is cleared
   });
 
+  describe("a file that looks different from the values chosen", () => {
+    const warning = status(409, {
+      detail: "This file may not match the product, version or document type you chose.",
+      mismatches: [{ field: "version", message: "Version: you chose 1.0, but the file name says 16.2.", suggested: "16.2" }],
+    });
+    const stored = () => Response.json({ ...PENDING, ingest_job_id: null }, { status: 201 });
+
+    async function uploadMismatch() {
+      const api = server({ "GET /documents": list(), "POST /documents": [warning, stored] });
+      render(<DocumentsPage canManage active pollIntervalMs={60_000} />);
+      await screen.findByText(/No documents yet/);
+      const u = user();
+      await u.upload(screen.getByLabelText("File"), new File(["x"], "Guide 16.2.md"));
+      await fill(u, { product: "Acme", version: "1.0", type: "Notes" });
+      await u.click(screen.getByRole("button", { name: "Upload" }));
+      expect((await screen.findByRole("alert")).textContent).toContain("the file name says 16.2");
+      const sent = () => api.calls.filter((c) => c.key === "POST /documents").map((c) => c.init!.body as FormData);
+      expect(sent()[0].get("check_classification")).toBe("true");
+      expect(screen.getByLabelText("Version")).toHaveProperty("value", "1.0"); // never changed on its own
+      return { u, sent };
+    }
+
+    it("can be corrected, and is then checked again", async () => {
+      const { u, sent } = await uploadMismatch();
+      await u.click(screen.getByRole("button", { name: "Change to 16.2" }));
+      expect(screen.queryByRole("alert")).toBeNull();
+      await u.click(screen.getByRole("button", { name: "Upload" }));
+      await screen.findByText(/It will be indexed/);
+      expect([sent()[1].get("version"), sent()[1].get("check_classification")]).toEqual(["16.2", "true"]);
+    });
+
+    it("can be uploaded as chosen", async () => {
+      const { u, sent } = await uploadMismatch();
+      await u.click(screen.getByRole("button", { name: "Upload with my choices" }));
+      await screen.findByText(/It will be indexed/);
+      expect([sent()[1].get("version"), sent()[1].get("check_classification")]).toEqual(["1.0", null]);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+  });
+
   it("says when indexing couldn't start yet", async () => {
     server({
       "GET /documents": list(),

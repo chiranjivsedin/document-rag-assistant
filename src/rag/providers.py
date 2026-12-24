@@ -5,6 +5,7 @@ LangChain's standard interfaces, so switching to Azure later means adding
 a branch here, not changing callers.
 """
 
+from contextlib import AbstractContextManager
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -14,6 +15,7 @@ from langchain_core.vectorstores import VectorStore
 
 from rag.config import Settings
 from rag.database import async_database_url, table_exists, vector_dimensions
+from rag.ingestion.passages import PassageStore, open_passage_store
 from rag.retrieval.keyword import ensure_text_search, keyword_search
 from rag.retrieval.search import KeywordSearch
 
@@ -133,6 +135,16 @@ def get_vector_store(settings: Settings, embeddings: Embeddings) -> VectorStore:
     column and index, added to an existing table too)."""
     if settings.vector_store == "pgvector":
         return _pgvector_store(settings, embeddings)
+    raise ValueError(f"Unsupported vector store: {settings.vector_store!r}")
+
+
+def open_passages(settings: Settings) -> AbstractContextManager[PassageStore]:
+    """Where an ingestion run writes, held by one run at a time (IngestionRunning otherwise). Call get_vector_store()
+    first: it creates the table."""
+    if settings.vector_store == "pgvector":
+        if not settings.database_url:
+            raise ValueError("DATABASE_URL is required when VECTOR_STORE is pgvector")
+        return open_passage_store(settings.database_url, settings.vector_table, list(METADATA_COLUMNS))
     raise ValueError(f"Unsupported vector store: {settings.vector_store!r}")
 
 

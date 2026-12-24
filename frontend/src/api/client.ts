@@ -8,6 +8,7 @@ import type {
   DocumentRecord,
   HealthResponse,
   IngestJob,
+  Mismatch,
   NewTagCategory,
   NewTagValue,
   PrepareJob,
@@ -29,6 +30,14 @@ export class ApiError extends Error {
   ) {
     super(`HTTP ${status}: ${detail}`);
     this.name = "ApiError";
+  }
+}
+
+/** The uploaded file looks different from the values chosen for it; nothing was stored. */
+export class MismatchError extends Error {
+  constructor(readonly mismatches: Mismatch[]) {
+    super(mismatches.map((mismatch) => mismatch.message).join(" "));
+    this.name = "MismatchError";
   }
 }
 
@@ -177,18 +186,26 @@ export async function listDocuments(signal?: AbortSignal): Promise<DocumentRecor
 
 /**
  * POST /documents (multipart). The server stores the file and starts indexing it when it can; `ingest_job_id` says
- * whether it did. The browser sets the multipart Content-Type (with its boundary) itself.
+ * whether it did. With `check`, a file that looks different from its fields is a MismatchError and isn't stored.
+ * The browser sets the multipart Content-Type (with its boundary) itself.
  */
-export async function uploadDocument(file: File, fields: UploadFields, signal?: AbortSignal): Promise<UploadedDocument> {
+export async function uploadDocument(
+  file: File,
+  fields: UploadFields,
+  { check = false }: { check?: boolean } = {},
+): Promise<UploadedDocument> {
   const form = new FormData();
   form.append("file", file);
   form.append("product", fields.product);
   form.append("version", fields.version);
   form.append("doc_type", fields.docType);
   for (const id of fields.tagIds ?? []) form.append("tag", String(id));
-  const response = await send("/documents", { method: "POST", body: form, signal });
+  if (check) form.append("check_classification", "true");
+  const response = await send("/documents", { method: "POST", body: form });
   const body = await readJson(response);
   if (response.ok) return body as UploadedDocument;
+  const mismatches = (body as { mismatches?: unknown } | undefined)?.mismatches;
+  if (response.status === 409 && Array.isArray(mismatches)) throw new MismatchError(mismatches as Mismatch[]);
   throw failure(response, body);
 }
 

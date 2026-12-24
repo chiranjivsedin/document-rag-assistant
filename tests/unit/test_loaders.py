@@ -251,11 +251,11 @@ class RecordingStore:
     def __init__(self):
         self.added, self.deleted = [], []
 
-    def add_documents(self, docs):
-        self.added.extend(docs)
+    def replace(self, source, passages, vectors):
+        self.added.extend(passages)
 
-    def delete(self, filter):
-        self.deleted.append(filter["source"])
+    def delete(self, source):
+        self.deleted.append(source)
 
 
 def test_ingestion_changes_nothing_when_the_documents_folder_cant_be_listed(docs_dir, monkeypatch):
@@ -266,7 +266,7 @@ def test_ingestion_changes_nothing_when_the_documents_folder_cant_be_listed(docs
     indexed = {source: ("hash", "nomic-embed-text") for source in VISIBLE}
     refuse_listing(monkeypatch, docs_dir)
     with pytest.raises(DocumentsFolderUnreadable):
-        ingest(docs_dir, store, indexed, get_settings({}))
+        ingest(docs_dir, store, indexed, get_settings({}), embeddings=None)
     assert store.deleted == [] and store.added == []
 
 
@@ -285,6 +285,6 @@ def test_content_reached_through_a_link_is_removed_from_the_index(tmp_path, outs
     make_junction(tmp_path / "acme", outside)
     store = RecordingStore()
     indexed = {"acme/16.2/release-notes/secret.md": ("hash", "nomic-embed-text")}
-    report = ingest(tmp_path, store, indexed, get_settings({}))
+    report = ingest(tmp_path, store, indexed, get_settings({}), embeddings=None)
     assert report.removed == ["acme/16.2/release-notes/secret.md"]
     assert store.added == []

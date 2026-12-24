@@ -1,7 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 
-import { uploadDocument } from "../../api/client";
-import type { BuiltinKey, UploadedDocument } from "../../api/types";
+import { MismatchError, uploadDocument } from "../../api/client";
+import type { BuiltinKey, Mismatch, UploadedDocument } from "../../api/types";
 import { describeError, ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { AlertIcon, ArrowUpIcon, CheckIcon, FileIcon, RetryIcon } from "../../components/Icons";
 import { ExtraTagField } from "../tags/ExtraTagField";
@@ -28,6 +28,7 @@ export function UploadCard({ tags, onUploaded }: { tags: TagsState; onUploaded: 
   const [problems, setProblems] = useState<Problems>({});
   const [uploading, setUploading] = useState(false);
   const [outcome, setOutcome] = useState<Outcome>(null);
+  const [mismatches, setMismatches] = useState<Mismatch[]>([]); // the file looks different from the values chosen
   const fileInput = useRef<HTMLInputElement>(null);
 
   const extraCategories = tags.categories.filter((category) => !category.builtin);
@@ -46,31 +47,50 @@ export function UploadCard({ tags, onUploaded }: { tags: TagsState; onUploaded: 
     return found;
   }
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  function choose(key: BuiltinKey, value: string) {
+    setValues((current) => ({ ...current, [key]: value }));
+    setProblems(({ [key]: _ignored, ...rest }) => rest);
+    setMismatches((current) => current.filter((mismatch) => mismatch.field !== key)); // the next upload checks again
+  }
+
+  /** `confirmed`: the administrator has seen the warning and keeps the values as chosen. */
+  async function upload(confirmed: boolean) {
     const found = check();
     setProblems(found);
     setOutcome(null);
+    setMismatches([]);
     if (Object.keys(found).length > 0 || !file) return;
 
     setUploading(true);
     try {
-      const document = await uploadDocument(file, {
-        product: values.product,
-        version: values.version,
-        docType: values.doc_type,
-        tagIds: extraCategories.flatMap((category) => extra[category.key] ?? []),
-      });
+      const document = await uploadDocument(
+        file,
+        {
+          product: values.product,
+          version: values.version,
+          docType: values.doc_type,
+          tagIds: extraCategories.flatMap((category) => extra[category.key] ?? []),
+        },
+        { check: !confirmed },
+      );
       onUploaded(document);
       setOutcome({ kind: "uploaded", document });
       setFile(null); // keep the values and tags for the next file
       if (fileInput.current) fileInput.current.value = "";
     } catch (error) {
-      setOutcome({ kind: "error", error: describeError(error) });
+      if (error instanceof MismatchError) setMismatches(error.mismatches);
+      else setOutcome({ kind: "error", error: describeError(error) });
     } finally {
       setUploading(false);
     }
   }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    void upload(false);
+  }
+
+  const labelOf = (key: BuiltinKey, code: string) => offered(key).find((value) => value.code === code)?.label ?? code;
 
   const describedBy = (key: BuiltinKey | "file") => (problems[key] ? `upload-${key}-problem` : undefined);
 
@@ -117,6 +137,7 @@ export function UploadCard({ tags, onUploaded }: { tags: TagsState; onUploaded: 
               aria-describedby={describedBy("file")}
               onChange={(event) => {
                 setFile(event.target.files?.[0] ?? null);
+                setMismatches([]);
                 setProblems(({ file: _ignored, ...rest }) => rest);
               }}
             />
@@ -141,11 +162,7 @@ export function UploadCard({ tags, onUploaded }: { tags: TagsState; onUploaded: 
                 value={values[key]}
                 aria-invalid={problems[key] ? true : undefined}
                 aria-describedby={describedBy(key)}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setValues((current) => ({ ...current, [key]: value }));
-                  setProblems(({ [key]: _ignored, ...rest }) => rest);
-                }}
+                onChange={(event) => choose(key, event.target.value)}
               >
                 <option value="">{tags.loading ? "Loading…" : "Choose…"}</option>
                 {offered(key).map((value) => (
@@ -174,6 +191,40 @@ export function UploadCard({ tags, onUploaded }: { tags: TagsState; onUploaded: 
                 onChange={(ids) => setExtra((current) => ({ ...current, [category.key]: ids }))}
               />
             ))}
+          </div>
+        )}
+
+        {mismatches.length > 0 && (
+          <div className="banner banner-warn upload-mismatch" role="alert">
+            <AlertIcon />
+            <div className="banner-body">
+              <strong>Please check your choices. Nothing has been uploaded yet.</strong>
+              <ul>
+                {mismatches.map(({ field, message, suggested }) => (
+                  <li key={field}>
+                    {message}
+                    {suggested && (
+                      <button
+                        type="button"
+                        className="button button-small"
+                        disabled={uploading}
+                        onClick={() => choose(field, suggested)}
+                      >
+                        Change to {labelOf(field, suggested)}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                className="button button-small"
+                disabled={uploading}
+                onClick={() => void upload(true)}
+              >
+                Upload with my choices
+              </button>
+            </div>
           </div>
         )}
 
