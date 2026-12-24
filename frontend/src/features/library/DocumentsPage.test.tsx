@@ -160,10 +160,10 @@ describe("listing", () => {
   });
 
   it("reports a list that can't load, and Refresh tries again", async () => {
-    server({ "GET /documents": [status(503, { detail: "Ollama or the database stopped responding. Check GET /health." }), list(INDEXED)] });
+    server({ "GET /documents": [status(503, { detail: "A model service or the database stopped responding. Check GET /health." }), list(INDEXED)] });
     render(<DocumentsPage canManage active />);
 
-    expect((await screen.findByRole("alert")).textContent).toContain("A required service is unavailable");
+    expect((await screen.findByRole("alert")).textContent).toContain("A required service is unavailable. Try again in a few minutes.");
     await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText("Release Notes.pdf")).toBeTruthy();
   });
@@ -258,7 +258,7 @@ describe("upload", () => {
   it("says when the master lists can't be loaded, and can try again", async () => {
     server({
       "GET /documents": list(),
-      "GET /tags": [status(503, { detail: "Ollama or the database stopped responding. Check GET /health." }), tagLists],
+      "GET /tags": [status(503, { detail: "A model service or the database stopped responding. Check GET /health." }), tagLists],
     });
     render(<DocumentsPage canManage active />);
     expect(await screen.findByText(/Couldn't load the master lists/)).toBeTruthy();

@@ -107,7 +107,7 @@ export function IngestPage({ pollIntervalMs = 2000 }: { pollIntervalMs?: number 
             <div className="progress" aria-hidden="true">
               <span />
             </div>
-            <p>Starting… (checking Ollama and the database first)</p>
+            <p>Starting… (checking the services first)</p>
           </div>
         )}
 

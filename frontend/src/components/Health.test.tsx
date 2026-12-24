@@ -16,12 +16,12 @@ const DOWN = {
 };
 
 /** The status indicator and the problem notice, wired to one useHealth() as in the app shell. */
-function Harness() {
+function Harness({ showDetails = true }: { showDetails?: boolean }) {
   const { state, recheck } = useHealth();
   return (
     <>
       <HealthStatus state={state} onRecheck={recheck} />
-      <HealthAlert state={state} onRecheck={recheck} />
+      <HealthAlert state={state} onRecheck={recheck} showDetails={showDetails} />
     </>
   );
 }
@@ -51,19 +51,32 @@ describe("health status", () => {
     expect(screen.getByRole("status").textContent).not.toContain("undefined");
   });
 
-  it("lists each problem in the notice when services are unavailable", async () => {
+  it("tells an administrator in plain words, with each problem behind Show details", async () => {
     stubFetch(async () => Response.json(DOWN, { status: 503 }));
     render(<Harness />);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Services unavailable.");
+    expect(alert.textContent).toContain("Answers are temporarily unavailable.");
+    expect(screen.queryAllByRole("listitem")).toHaveLength(0);
+    await userEvent.click(within(alert).getByRole("button", { name: "Show details" }));
+    expect(within(alert).getByRole("button", { name: "Hide details" }).getAttribute("aria-expanded")).toBe("true");
     expect(screen.getAllByRole("listitem").map((li) => li.textContent)).toEqual(DOWN.problems);
     expect(screen.getByRole("status").textContent).toContain("2 problems");
   });
 
-  it("says the API is unreachable when the request fails", async () => {
+  it("tells an ordinary user what to do, without technical details", async () => {
+    stubFetch(async () => Response.json(DOWN, { status: 503 }));
+    render(<Harness showDetails={false} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Try again in a few minutes. If it continues, tell your administrator.");
+    expect(alert.textContent).not.toMatch(/ollama|127\.0\.0\.1|database/i);
+    expect(within(alert).queryByRole("button", { name: "Show details" })).toBeNull();
+    expect(within(alert).getByRole("button", { name: "Check again" })).toBeTruthy();
+  });
+
+  it("says the server is unreachable when the request fails", async () => {
     stubFetch(async () => Promise.reject(new TypeError("Failed to fetch")));
     render(<Harness />);
-    expect((await screen.findByRole("alert")).textContent).toContain("Can't reach the API");
+    expect((await screen.findByRole("alert")).textContent).toContain("Can't reach Docs Assistant. Check your connection");
     expect(screen.getByRole("status").textContent).toContain("API unreachable");
   });
 

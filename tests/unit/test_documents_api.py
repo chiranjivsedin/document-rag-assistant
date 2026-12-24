@@ -249,7 +249,7 @@ def test_list_during_a_database_outage_is_503(client, fake_repository):
     fake_repository.fail_on["list_all"] = psycopg.OperationalError("down")
     response = client.get("/documents")
     assert response.status_code == 503
-    assert response.json() == {"detail": "Ollama or the database stopped responding. Check GET /health."}
+    assert response.json() == {"detail": "A model service or the database stopped responding. Check GET /health."}
 
 
 def test_existing_ingest_routes_still_win(client):
@@ -468,7 +468,7 @@ def test_a_failed_job_marks_its_documents_failed_with_the_reason(indexing, fake_
     wait_for(lambda: status(indexing, body["id"]) != "pending" and status(indexing, body["id"]) != "processing")
     document = indexing.get(f"/documents/{body['id']}").json()
     assert document["status"] == "failed"
-    assert document["error"] == "Ollama or the database stopped responding. Check GET /health."
+    assert document["error"] == "A model service or the database stopped responding. Check GET /health."
     assert "secret" not in indexing.get("/documents").text
     assert indexing.get(f"/documents/ingest/{body['ingest_job_id']}").json()["status"] == "failed"
 

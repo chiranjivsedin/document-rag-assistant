@@ -76,7 +76,7 @@ describe("Signing in", () => {
     const account = within(screen.getByRole("group", { name: "Account" }));
     expect(account.getByText("Asha Rao")).toBeTruthy();
     expect(account.getByText("Signed in as asha")).toBeTruthy();
-    expect(await screen.findByText("All services running")).toBeTruthy();
+    expect(screen.queryByText("All services running")).toBeNull(); // the service status is for administrators
   });
 
   it("shows the server's message for a wrong password and clears the password", async () => {

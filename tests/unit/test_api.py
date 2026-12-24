@@ -448,7 +448,7 @@ def test_chat_503_when_a_backend_drops_mid_request(client, checks, monkeypatch, 
     monkeypatch.setattr(api, "ask", failing_ask(error))
     response = client.post("/chat", json={"question": "Q?"})
     assert response.status_code == 503
-    assert response.json() == {"detail": "Ollama or the database stopped responding. Check GET /health."}
+    assert response.json() == {"detail": "A model service or the database stopped responding. Check GET /health."}
 
 
 def test_chat_502_passes_on_ollamas_reason(client, checks, monkeypatch):
@@ -693,7 +693,7 @@ def test_concurrent_ingest_requests_start_one_job(checks, docs_settings, monkeyp
     assert len(fake.calls) == 1
 
 
-UNAVAILABLE = "Ollama or the database stopped responding. Check GET /health."
+UNAVAILABLE = "A model service or the database stopped responding. Check GET /health."
 
 
 @pytest.mark.parametrize("error, message", [

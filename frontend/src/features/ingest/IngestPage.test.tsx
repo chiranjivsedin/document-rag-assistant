@@ -180,7 +180,7 @@ describe("IngestPage: failures", () => {
     api(async () => Promise.reject(new TypeError("Failed to fetch")));
     render(<IngestPage pollIntervalMs={10} />);
     await clickIndex();
-    expect((await screen.findByRole("alert")).textContent).toContain("Can't reach the API");
+    expect((await screen.findByRole("alert")).textContent).toContain("Can't reach Docs Assistant");
   });
 
   it("keeps polling through a temporary loss of contact", async () => {

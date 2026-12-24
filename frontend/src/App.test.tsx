@@ -106,14 +106,61 @@ describe("App shell", () => {
     expect(fetch.mock.calls.filter(([url]) => url === "/documents")).toHaveLength(1);
   });
 
-  it("shows a notice listing each problem when services are down", async () => {
+  it("shows an administrator a notice with each problem in its details when services are down", async () => {
     const down = { ...OK, status: "unavailable", problems: ["Can't reach Ollama.", "Can't connect to the database."] };
     vi.stubGlobal("fetch", signedIn(async () => Response.json(down, { status: 503 })));
     await renderApp();
     const alert = await screen.findByRole("alert");
+    await userEvent.click(within(alert).getByRole("button", { name: "Show details" }));
     expect(within(alert).getAllByRole("listitem").map((li) => li.textContent)).toEqual(down.problems);
     expect(screen.getByText("Services unavailable")).toBeTruthy(); // sidebar status
     expect(screen.queryByTitle("Chat model answering your questions")).toBeNull();
+  });
+});
+
+describe("App: a service stops while the app is open", () => {
+  const REASON = "Can't reach Ollama at http://127.0.0.1:11434. Start Ollama, or check OLLAMA_BASE_URL.";
+
+  /** Healthy until `down` is set; then /health and /chat give the technical reason, as the server does. */
+  function outage(who: typeof ME) {
+    const state = { down: false };
+    vi.stubGlobal("fetch", signedIn(async (url) => {
+      if (url === "/tags") return Response.json(TAGS);
+      if (!state.down) return Response.json(url === "/health" ? OK : ANSWER);
+      return url === "/health"
+        ? Response.json({ ...OK, status: "unavailable", problems: [REASON] }, { status: 503 })
+        : Response.json({ detail: REASON }, { status: 503 });
+    }, who));
+    return state;
+  }
+
+  it("a failed question brings up the notice, and the next answer clears it", async () => {
+    const state = outage(ME);
+    await renderApp();
+    await screen.findByText("All services running");
+    const user = userEvent.setup();
+    state.down = true;
+    await user.type(screen.getByLabelText("Question"), "Q?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText(/Your question wasn't answered/)).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Show details" }));
+    expect(screen.getByText(REASON)).toBeTruthy();
+
+    state.down = false;
+    await askQuestion(user, "Again?");
+    expect(await screen.findByText("All services running")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
+  });
+
+  it("an ordinary user never sees the technical reason or the service status", async () => {
+    const state = outage(READER);
+    await renderApp();
+    const user = userEvent.setup();
+    state.down = true;
+    await user.type(screen.getByLabelText("Question"), "Q?");
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByText(/tell your administrator/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/ollama|127\.0\.0\.1|Services unavailable/i);
   });
 });
 

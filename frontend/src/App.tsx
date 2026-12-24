@@ -159,7 +159,15 @@ function AppShell({ user }: { user: CurrentUser }) {
   // Every section stays mounted while another tab is open, so a pending answer, a running ingestion job's polling
   // and their results survive tab switches.
   const panels: Record<TabId, ReactNode> = {
-    chat: <ChatPage key={chatSession} prefill={prefill} onHistoryChange={setHistory} />,
+    chat: (
+      <ChatPage
+        key={chatSession}
+        prefill={prefill}
+        onHistoryChange={setHistory}
+        onUnavailable={health.recheck}
+        onAnswered={health.recheckIfDown}
+      />
+    ),
     documents: <DocumentsPage active={current === "documents"} canManage={isAdmin} />,
     versions: <ReleaseNotesPage onAsk={askInChat} />,
     tags: <TagsPage canEdit={isAdmin} />,
@@ -227,9 +235,11 @@ function AppShell({ user }: { user: CurrentUser }) {
           </div>
         )}
 
-        <div className="sidebar-foot">
-          <HealthStatus state={health.state} onRecheck={health.recheck} />
-        </div>
+        {isAdmin && (
+          <div className="sidebar-foot">
+            <HealthStatus state={health.state} onRecheck={health.recheck} />
+          </div>
+        )}
       </aside>
 
       <div className="backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
@@ -260,7 +270,7 @@ function AppShell({ user }: { user: CurrentUser }) {
         </header>
 
         <div className="content">
-          <HealthAlert state={health.state} onRecheck={health.recheck} />
+          <HealthAlert state={health.state} onRecheck={health.recheck} showDetails={isAdmin} />
           {tabs.map((t) => (
             <section
               key={t.id}

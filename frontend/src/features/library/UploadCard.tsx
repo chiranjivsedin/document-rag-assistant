@@ -193,7 +193,7 @@ export function UploadCard({ tags, onUploaded }: { tags: TagsState; onUploaded: 
               Uploaded <strong>{outcome.document.filename}</strong>.{" "}
               {outcome.document.ingest_job_id
                 ? "Indexing has started; its status updates below."
-                : "It will be indexed when indexing next runs (it waits while another run finishes, or until Ollama and the database are available)."}
+                : "It will be indexed when indexing next runs (it waits while another run finishes, or until the services it needs are available)."}
             </span>
           </p>
         )}

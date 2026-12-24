@@ -28,7 +28,7 @@ describe("describeError", () => {
   });
 
   it("explains an unreachable API", () => {
-    expect(describeError(new ApiUnreachableError(new TypeError("Failed to fetch"))).title).toBe("Can't reach the API");
+    expect(describeError(new ApiUnreachableError(new TypeError("Failed to fetch"))).title).toBe("Can't reach Docs Assistant");
   });
 
   it("handles anything else", () => {

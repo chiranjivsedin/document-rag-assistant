@@ -13,7 +13,7 @@ from rag.dms.tracking import FILE_MISSING, NO_TEXT
 from rag.ingestion.loaders import DocumentsFolderUnreadable
 
 MB = 1024 * 1024
-OUTAGE = "Ollama or the database stopped responding. Check GET /health."
+OUTAGE = "A model service or the database stopped responding. Check GET /health."
 
 
 @pytest.fixture

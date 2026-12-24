@@ -630,6 +630,14 @@ textarea {
   margin-top: 3px;
 }
 
+.banner-actions {
+  display: flex;
+  margin-block: -7px; /* the buttons are taller than the text: keep them level with its first line */
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .banner-warn {
   background: var(--warn-soft);
   border-color: color-mix(in srgb, var(--warn) 28%, transparent);
@@ -3035,5 +3043,14 @@ textarea {
 @media (max-width: 480px) {
   .model-chip {
     display: none;
+  }
+
+  .content > .banner {
+    flex-wrap: wrap; /* the buttons go under the text */
+  }
+
+  .banner-actions {
+    width: 100%;
+    margin: 0 0 0 16px; /* in line with the text beside the icon */
   }
 }

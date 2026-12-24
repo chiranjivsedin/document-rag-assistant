@@ -9,7 +9,7 @@ import {
   type ChatRequest,
   type HistoryTurn,
 } from "../../api/types";
-import { describeError } from "../../components/ErrorMessage";
+import { describeError, isUnavailable, type ErrorText } from "../../components/ErrorMessage";
 import { FilterChips, type FilterSelection } from "../../components/FilterChips";
 import { AlertIcon, ArrowUpIcon, IndexIcon, SparkIcon, TagIcon } from "../../components/Icons";
 import { useTags } from "../tags/useTags";
@@ -23,6 +23,12 @@ const SUGGESTIONS = [
   { icon: SparkIcon, title: "What's new", question: "What changed in the latest release?" },
   { icon: IndexIcon, title: "Requirements", question: "What are the system requirements?" },
 ];
+
+// The reasons the server gives name services and settings: administrators find them in the notice above the page.
+const UNAVAILABLE: ErrorText = {
+  title: "Answers are temporarily unavailable",
+  detail: "Your question wasn't answered. Try again in a few minutes.",
+};
 
 /** A question to place in the composer from elsewhere in the app (e.g. the Release notes screen). */
 export interface ChatPrefill {
@@ -39,6 +45,8 @@ export interface HistoryItem {
 interface Props {
   prefill?: ChatPrefill | null;
   onHistoryChange?: (items: HistoryItem[]) => void;
+  onUnavailable?: () => void; // a question failed because a service is down
+  onAnswered?: () => void;
 }
 
 /**
@@ -53,7 +61,7 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
 }
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
-export function ChatPage({ prefill = null, onHistoryChange }: Props) {
+export function ChatPage({ prefill = null, onHistoryChange, onUnavailable, onAnswered }: Props) {
   const [question, setQuestion] = useState("");
   const [filters, setFilters] = useState<FilterSelection>({}); // category key -> chosen codes; kept for the session
   const tags = useTags();
@@ -106,9 +114,13 @@ export function ChatPage({ prefill = null, onHistoryChange }: Props) {
     try {
       const response = await postChat(request, abort.signal);
       update(id, { status: "answered", response });
+      onAnswered?.();
     } catch (error) {
       if (abort.signal.aborted) update(id, { status: "cancelled" });
-      else update(id, { status: "failed", error: describeError(error) });
+      else if (isUnavailable(error)) {
+        update(id, { status: "failed", error: UNAVAILABLE });
+        onUnavailable?.();
+      } else update(id, { status: "failed", error: describeError(error) });
     } finally {
       if (controller.current === abort) controller.current = null;
     }

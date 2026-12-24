@@ -202,7 +202,7 @@ def test_a_failed_run_only_fails_what_it_claimed_and_the_next_run_retries(setup)
     rows = documents(client)
     assert rows[indexed["source"]]["status"] == "indexed"  # indexed earlier: untouched
     assert (rows[broken["source"]]["status"], rows[broken["source"]]["error"]) == (
-        "failed", "Ollama or the database stopped responding. Check GET /health.")
+        "failed", "A model service or the database stopped responding. Check GET /health.")
 
     pipeline.error = None
     job = client.post("/documents/ingest").json()

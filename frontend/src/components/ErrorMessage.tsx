@@ -1,6 +1,7 @@
 import { ApiError, ApiUnreachableError } from "../api/client";
 import { AlertIcon } from "./Icons";
 
+const GENERIC_503 = "Check GET /health."; // how UNAVAILABLE in src/rag/api/errors.py ends
 const GENERIC_500 = "Internal server error."; // what src/rag/api/app.py sends for unexpected errors
 
 export interface ErrorText {
@@ -11,7 +12,7 @@ export interface ErrorText {
 /** Plain-English title and detail for anything the API client can throw. */
 export function describeError(error: unknown): ErrorText {
   if (error instanceof ApiUnreachableError) {
-    return { title: "Can't reach the API", detail: "Is uvicorn running on 127.0.0.1:8000?" };
+    return { title: "Can't reach Docs Assistant", detail: "Check your connection, then try again." };
   }
   if (error instanceof ApiError) {
     switch (error.status) {
@@ -22,7 +23,10 @@ export function describeError(error: unknown): ErrorText {
       case 413:
         return { title: "File too large", detail: error.detail };
       case 503:
-        return { title: "A required service is unavailable", detail: error.detail };
+        return {
+          title: "A required service is unavailable",
+          detail: error.detail.endsWith(GENERIC_503) ? "Try again in a few minutes." : error.detail,
+        };
       case 502:
         return { title: "The model couldn't answer", detail: error.detail };
       case 500:
@@ -37,6 +41,11 @@ export function describeError(error: unknown): ErrorText {
     }
   }
   return { title: "Unexpected error", detail: error instanceof Error ? error.message : String(error) };
+}
+
+/** Whether a request failed because the server, or a service it needs, isn't available right now. */
+export function isUnavailable(error: unknown): boolean {
+  return error instanceof ApiUnreachableError || (error instanceof ApiError && error.status === 503);
 }
 
 export function ErrorMessage({ error }: { error: ErrorText }) {

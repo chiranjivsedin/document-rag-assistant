@@ -1,8 +1,8 @@
-"""How backend failures (Ollama or the database unreachable, a failed model call) become HTTP errors."""
+"""How backend failures (a model service or the database unreachable, a failed model call) become HTTP errors."""
 
 from rag.providers import model_errors, timeout_errors, unavailable_errors
 
-UNAVAILABLE = "Ollama or the database stopped responding. Check GET /health."
+UNAVAILABLE = "A model service or the database stopped responding. Check GET /health."
 CLAUDE_TOO_SLOW = ("Claude took too long to answer. Try again, or ask a narrower question (a smaller version range "
                    "or one topic).")
 

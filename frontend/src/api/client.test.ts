@@ -95,10 +95,10 @@ describe("postChat", () => {
   });
 
   it("throws ApiError with the detail for error statuses", async () => {
-    respond(503, { detail: "Ollama or the database stopped responding. Check GET /health." });
+    respond(503, { detail: "A model service or the database stopped responding. Check GET /health." });
     await expect(postChat({ question: "Q?" })).rejects.toMatchObject({
       status: 503,
-      detail: "Ollama or the database stopped responding. Check GET /health.",
+      detail: "A model service or the database stopped responding. Check GET /health.",
     });
   });
 

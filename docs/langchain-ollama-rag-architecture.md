@@ -351,7 +351,7 @@ GET /documents/ingest/3f9c…  →  200
  "error": null}
 ```
 
-A failed job has `"status": "failed"`, `report: null` and a client-safe `error`: "Ollama or the database stopped responding. Check GET /health.", "The model service failed: <Ollama's reason>", or "Ingestion failed unexpectedly; see the server log.". Files indexed before the failure stay indexed; the next run picks up the rest. An unknown `job_id` returns 404.
+A failed job has `"status": "failed"`, `report: null` and a client-safe `error`: "A model service or the database stopped responding. Check GET /health.", "The model service failed: <Ollama's reason>", or "Ingestion failed unexpectedly; see the server log.". Files indexed before the failure stay indexed; the next run picks up the rest. An unknown `job_id` returns 404.
 
 Every job, whether started here or by an upload, also keeps the document library's statuses in step with the run (section 7.6). The request and response above are unchanged by that. If the library can't be used (for example its table can't be created), the job indexes exactly as before, without statuses, and logs a warning.
 
@@ -371,7 +371,7 @@ Every error body is `{"detail": "..."}` (422 has FastAPI's list of field errors 
 | 404 | Unknown ingestion `job_id` | "Unknown ingestion job. Job history is kept in memory and is lost when the server restarts." |
 | 409 | An ingestion job is already running | "An ingestion job is already running." (plus its `job_id`) |
 | 503 | The service check fails | The problem lines from `check_services()`, joined |
-| 503 | Ollama or the database drops during a request | "Ollama or the database stopped responding. Check GET /health." |
+| 503 | Ollama or the database drops during a request | "A model service or the database stopped responding. Check GET /health." |
 | 502 | The model service answers with an error (e.g. not enough memory) | "The model service failed: model requires more system memory …" |
 | 500 | `DOCUMENTS_DIR` doesn't exist (ingest, document library) | "The documents folder (DOCUMENTS_DIR) doesn't exist on the server." |
 | 500 | Anything unexpected | "Internal server error." (details only in the server log) |
@@ -436,7 +436,7 @@ The web app checks the same name, type and empty-file rules before sending (`fro
   - failed: "No text could be extracted (for example a scanned PDF without a text layer).";
   - failed: "The original file is no longer in the documents folder.".
 - **Other documents:** a document uploaded during a run wasn't claimed, so it stays `pending` for the next run. A document indexed earlier changes only if the run shows its file changed (its size, fingerprint and chunk count are updated) or disappeared (marked failed).
-- **A failed run** marks every document it claimed as failed, with the job's own reason (for example "Ollama or the database stopped responding. Check GET /health."). The next run tries them again. No follow-up job starts after a failed run.
+- **A failed run** marks every document it claimed as failed, with the job's own reason (for example "A model service or the database stopped responding. Check GET /health."). The next run tries them again. No follow-up job starts after a failed run.
 - **Files added by hand:** the first time the library is used after the server starts, and after every run, files in the folder that the library doesn't know yet are recorded where they are (`origin: folder`), not copied: `indexed` if the index already holds that exact file (same content and embedding model), otherwise `pending`; after a run, a file it found no text in is recorded as `failed`. A file whose upload is still in progress is never recorded this way.
 
 **Opening and downloading** (`GET /documents/{id}/file`): the original file, shown in the browser by default, or saved with `?download=true`. PDFs are sent as `application/pdf`. Markdown and text are always sent as `text/plain; charset=utf-8`, never HTML, with `X-Content-Type-Options: nosniff`, so an uploaded file can't run script in the app.
@@ -467,7 +467,7 @@ A delete that stops part-way answers 500 (or 503 when the database is down) with
 | 500 | The disk refused the upload | "The file couldn't be stored on the server." |
 | 500 / 503 | A delete stopped part-way | What was done, plus `file_deleted`, `chunks_deleted`, `record_deleted` |
 | 503 | `DATABASE_URL` isn't set | "DATABASE_URL is not set, so documents can't be stored." |
-| 503 | The database stops responding | "Ollama or the database stopped responding. Check GET /health." |
+| 503 | The database stops responding | "A model service or the database stopped responding. Check GET /health." |
 
 ### 7.7 Tags (master data)
 
