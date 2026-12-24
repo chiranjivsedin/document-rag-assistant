@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     // The app calls the API with relative URLs; in development Vite forwards these paths to uvicorn,
+    // (src/api/proxy.test.ts checks that every path the app calls is listed)
     // so no CORS setup is needed and the same URLs work when the API serves the built files later.
     proxy: {
       "/health": API,
@@ -16,6 +17,7 @@ export default defineConfig({
       "/tags": API,
       "/comparison": API,
       "/auth": API,
+      "/users": API,
     },
   },
   test: {
