@@ -111,7 +111,7 @@ def ask(
     question: str,
     k: int = DEFAULT_K,
     version: str | None = None,
-    product: str | None = None,
+    product: str | Sequence[str] | None = None,
     doc_type: str | None = None,
     sources: Set[str] | None = None,
     history: Sequence[ConversationTurn] = (),
@@ -135,7 +135,7 @@ def find_passages(
     question: str,
     k: int = DEFAULT_K,
     version: str | None = None,
-    product: str | None = None,
+    product: str | Sequence[str] | None = None,
     doc_type: str | None = None,
     sources: Set[str] | None = None,
 ) -> list[Document]:

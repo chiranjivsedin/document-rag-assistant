@@ -70,6 +70,12 @@ def no_document_library(monkeypatch):
     monkeypatch.setattr(api, "build_library", unavailable)
 
 
+@pytest.fixture(autouse=True)
+def seeded_tag_lists(monkeypatch, fake_tags):
+    """Every question reads the product list (which product it names): the seeded one, unless a test passes its own."""
+    monkeypatch.setattr(api, "build_tags", lambda settings: fake_tags)
+
+
 @pytest.fixture
 def checks(monkeypatch):
     fake = FakeChecks()
@@ -393,15 +399,14 @@ def test_a_product_from_the_master_list_that_appears_from_nowhere_is_refused(che
     assert store.searches[0]["query"] == "And in 23.4?"
 
 
-def test_the_rewrite_works_when_the_tag_lists_cant_be_read(checks, monkeypatch):
-    def unavailable(settings):
-        raise RuntimeError("database down")
-
-    monkeypatch.setattr(api, "build_tags", unavailable)
-    client, store = follow_up_client(rewriter("What is deprecated in Content Management 23.4?"))
-    response = client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244]})
-    assert response.status_code == 200
-    assert store.searches[0]["query"] == "What is deprecated in Content Management 23.4?"
+def test_a_question_fails_rather_than_searching_every_product_when_the_lists_cant_be_read(checks, fake_tags):
+    fake_tags.fail_on["categories"] = psycopg.OperationalError("connection refused")
+    client, store = follow_up_client(rewriter("What is deprecated in Content Management 23.4?"), fake_tags)
+    for body in ({"question": "What is deprecated in Documentum?"},
+                 {"question": "And in 23.4?", "history": [DEPRECATED_244]}):
+        response = client.post("/chat", json=body)
+        assert response.status_code == 503 and "refused" not in response.text
+    assert store.searches == []
 
 
 def test_follow_ups_off_means_no_rewrite(checks, fake_tags):
@@ -802,15 +807,11 @@ def test_chat_passes_doc_type_and_tags(checks, module_tags):
                                            "source": {"$in": ["acme/1.0/release-notes/a.md"]}}
 
 
-def test_chat_without_tags_never_builds_the_tag_lists(checks, monkeypatch):
-    def unavailable(settings):
-        raise AssertionError("the tag lists are not needed")
-
-    monkeypatch.setattr(api, "build_tags", unavailable)
+def test_chat_with_empty_tags_is_not_filtered_by_them(checks):
     client, store = make_client()
-    assert client.post("/chat", json={"question": "Q?", "tags": {}}).status_code == 200
-    assert client.post("/chat", json={"question": "Q?", "tags": {"module": []}}).status_code == 200
-    assert client.post("/chat", json={"question": "Q?", "tags": {"module": ["  "]}}).status_code == 200
+    for tags in ({}, {"module": []}, {"module": ["  "]}):
+        assert client.post("/chat", json={"question": "Q?", "tags": tags}).status_code == 200
+    assert [search["filter"] for search in store.searches] == [None] * 3
 
 
 def test_tag_filter_with_no_matching_document_answers_without_the_model(checks, module_tags, tmp_path):
@@ -1183,7 +1184,6 @@ def test_chat_single_version_question_unchanged(checks, monkeypatch):
         raise AssertionError("not needed for an ordinary question")
 
     monkeypatch.setattr(api, "build_change_store", unavailable)
-    monkeypatch.setattr(api, "build_tags", unavailable)  # nothing in these questions looks like a comparison
     client, store = make_client()
     for question in ("What is new in 24.4?", "What is deprecated?"):
         response = client.post("/chat", json={"question": question, "version": "24.4"})
@@ -1237,3 +1237,136 @@ def test_question_log_records_comparison_from_chat(checks, tmp_path, fake_tags, 
         "answered", 200, "16.2", body["answer"])
     assert [(p["n"], p["source"], p["distance"], p["cited"]) for p in entry["passages"]] == [
         (1, note_source("24.4"), None, True), (2, note_source("23.4"), None, True)]
+
+
+# --- POST /chat: an ordinary question is searched in the product it names -------------------------
+
+DATABASES = "Which databases does Documentum Server 26.4 support?"
+
+
+@pytest.fixture
+def two_products(fake_tags):
+    fake_tags.add_value("product", "documentum", "Documentum")
+    return fake_tags
+
+
+def ask_about(two_products, question, rewrite=None, reply="PostgreSQL [1].", settings=SETTINGS, **body):
+    client, store = follow_up_client(rewrite, two_products, reply=reply, settings=settings)
+    response = client.post("/chat", json={"question": question, **body})
+    assert response.status_code == 200, response.text
+    return response.json(), store
+
+
+def test_chat_searches_only_the_product_named(checks, two_products):
+    body, store = ask_about(two_products, DATABASES)
+    assert [search["filter"] for search in store.searches] == [{"product": "documentum"}]
+    assert body["product_scope"] == {"products": [{"code": "documentum", "label": "Documentum"}],
+                                     "chosen_by": "question", "overruled": [], "unrecognised": []}
+
+
+class TwoProductStore(FakeStore):
+    """Holds passages of both products, Content Management's all closer to any question."""
+
+    class embeddings:
+        embed_query = staticmethod(lambda text: [0.5])
+
+    def similarity_search_with_score_by_vector(self, embedding, k, filter):
+        self.searches.append({"k": k, "filter": filter})
+        return [found for found in self.results if found[0].metadata["product"] == filter["product"]][:k]
+
+
+def test_chat_answers_from_every_product_named(checks, two_products):
+    passages = [(Document(page_content=f"{code} supports PostgreSQL {n}.", metadata={
+        "source": f"{code}/26.4/guide/{n}.pdf", "product": code, "version": "26.4"}), distance + n / 100)
+        for code, distance in ((CM, 0.1), ("documentum", 0.5)) for n in range(4)]
+    store = TwoProductStore(passages)
+    services = Services(settings=SETTINGS, store=store, chat_model=FakeListChatModel(responses=["Both do [1][2]."]))
+    client = TestClient(api.create_app(SETTINGS, services=services, tags=two_products), raise_server_exceptions=False)
+    body = client.post("/chat", json={"question": "Do Documentum and Content Management support PostgreSQL?"}).json()
+    assert [source["product"] for source in body["sources"]] == [CM, "documentum", CM]
+    assert [search["filter"] for search in store.searches] == [{"product": "documentum"}, {"product": CM}]
+    assert len(body["product_scope"]["products"]) == 2
+
+
+def test_chat_searches_everything_when_no_product_is_named(checks, two_products):
+    body, store = ask_about(two_products, "Which databases are supported?")
+    assert store.searches[0]["filter"] is None and body["product_scope"] is None
+
+
+def test_chat_product_filter_beats_the_product_named(checks, two_products):
+    body, store = ask_about(two_products, DATABASES, product=CM)
+    assert store.searches[0]["filter"] == {"product": CM}
+    assert body["product_scope"]["chosen_by"] == "filter" and body["product_scope"]["overruled"] == ["Documentum"]
+
+
+def test_chat_with_nothing_found_in_the_product_searches_nowhere_else(checks, two_products):
+    body, store = ask_about(two_products, DATABASES, reply=NO_ANSWER)
+    assert body["no_answer"] is True and body["answer"] == NO_ANSWER and body["sources"] == []
+    assert [search["filter"] for search in store.searches] == [{"product": "documentum"}]
+    assert body["product_scope"]["products"][0]["label"] == "Documentum"
+
+
+def test_chat_follow_up_is_searched_in_the_conversations_product(checks, two_products):
+    body, store = ask_about(two_products, "And in 23.4?", rewriter("What is deprecated in Content Management 23.4?"),
+                            history=[DEPRECATED_244])
+    assert store.searches[0]["filter"] == {"product": CM}
+    assert body["product_scope"]["chosen_by"] == "conversation"
+
+
+BACKUP = "What should I back up before I do it?"
+DCTM_TURN = {"question": "What are the backup requirements for Documentum?", "answer": "A full backup [1]."}
+
+
+@pytest.mark.parametrize("rewritten", [
+    BACKUP,  # the model changed nothing
+    "What should I back up before I upgrade Documentum?",
+    "What should I back up before I upgrade Content Management?",  # the wrong product: named earlier in the chat
+])
+def test_chat_follow_up_stays_with_the_conversations_product(checks, two_products, rewritten):
+    history = [{"question": "How do I upgrade Content Management?", "answer": "Run the installer."}, DCTM_TURN]
+    body, store = ask_about(two_products, BACKUP, rewriter(rewritten), history=history)
+    assert [search["filter"] for search in store.searches] == [{"product": "documentum"}]
+    assert "Content Management" not in store.searches[0]["query"]
+    assert body["product_scope"]["chosen_by"] == "conversation"
+    assert body["standalone_question"] == (rewritten if "Documentum" in rewritten else None)
+
+
+def test_chat_rewrite_that_loses_the_product_typed_is_not_searched(checks, two_products):
+    question = "How do I back up Content Management?"
+    body, store = ask_about(two_products, question, rewriter("Wait before backing up the full-text index."),
+                            history=[DCTM_TURN])
+    assert store.searches[0]["query"] == question and body["standalone_question"] is None
+    assert store.searches[0]["filter"] == {"product": CM}
+
+
+def test_chat_follow_up_uses_the_product_an_earlier_answer_was_searched_in(checks, two_products):
+    history = [{"question": "And on Linux?", "answer": "The same.", "products": ["documentum"]}]
+    body, store = ask_about(two_products, BACKUP, rewriter(BACKUP), history=history)
+    assert store.searches[0]["filter"] == {"product": "documentum"}
+
+
+def test_chat_follow_up_with_a_filter_or_another_product_leaves_the_conversations(checks, two_products):
+    _, store = ask_about(two_products, BACKUP, rewriter(BACKUP), history=[DCTM_TURN], product=CM)
+    assert store.searches[0]["filter"] == {"product": CM}
+    question = "How do I back up Content Management?"
+    body, store = ask_about(two_products, question, rewriter(question), history=[DCTM_TURN])
+    assert store.searches[0]["filter"] == {"product": CM} and body["product_scope"]["chosen_by"] == "question"
+
+
+def test_chat_asks_back_about_an_unlisted_product_and_continues_with_the_reply(checks, two_products, tmp_path):
+    log = tmp_path / "questions.jsonl"
+    settings = dataclasses.replace(SETTINGS, question_log=str(log))
+    question = "How do I install InfoArchive?"
+    body, store = ask_about(two_products, question, settings=settings)
+    assert store.searches == [] and body["sources"] == [] and body["model_used"] is False
+    assert body["no_answer"] is False and body["product_scope"] is None
+    assert body["answer"].startswith("I don't recognise \u201cInfoArchive\u201d as a product in this library")
+    model = rewriter("How do I install Documentum Content Server?")
+    history = [{"question": question, "answer": body["answer"]}]
+    body, store = ask_about(two_products, "Documentum", model, settings=settings, history=history)
+    assert model.prompts == []  # read by rule, not rewritten
+    assert store.searches[0]["query"] == body["standalone_question"] == "How do I install Documentum?"
+    assert store.searches[0]["filter"] == {"product": "documentum"}
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [(e["outcome"], e["searched_products"]) for e in entries] == [("clarification", []),
+                                                                         ("answered", ["documentum"])]

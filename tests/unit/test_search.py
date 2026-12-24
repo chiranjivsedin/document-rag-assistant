@@ -350,3 +350,60 @@ def test_near_identical_passages_of_different_products_are_both_kept():
     a, b = versioned(SESSION, "23.4", 0.2), versioned(SESSION, "24.4", 0.3)
     a[0].metadata["product"], b[0].metadata["product"] = "acme-dms", "acme-capture"
     assert len(retrieve(FakeStore([a, b]), "q", dedupe_versions=True)) == 2
+
+
+# --- several products: each is searched on its own, so none crowds out the others ----------------
+
+class PerProductStore(FakeHybridStore):
+    """Finds only the passages of the product in the filter: `by_product` maps a code to its distances."""
+
+    def __init__(self, by_product):
+        super().__init__([])
+        self.by_product = by_product
+
+    def similarity_search_with_score_by_vector(self, embedding, k, filter):
+        self.calls.append({"k": k, "filter": filter})
+        code = filter["product"]
+        return [(Document(id=f"{code}{i}", page_content=f"{code} passage {i}", metadata={"product": code}), distance)
+                for i, distance in enumerate(self.by_product.get(code, []))][:k]
+
+
+def ids(docs):
+    return [doc.id for doc in docs]
+
+
+def test_every_product_named_is_among_the_passages_however_close_another_is():
+    store = PerProductStore({"cm": [0.1, 0.11, 0.12, 0.13], "dctm": [0.4, 0.5]})
+    assert ids(retrieve(store, "q", k=3, version="26.4", product=("dctm", "cm"))) == ["cm0", "dctm0", "cm1"]
+    assert [call["filter"] for call in store.calls] == [{"version": "26.4", "product": "dctm"},
+                                                        {"version": "26.4", "product": "cm"}]
+    assert store.embeddings.embedded == ["q"]  # the question is embedded once
+
+
+def test_a_product_without_a_match_leaves_its_places_to_the_others():
+    store = PerProductStore({"cm": [0.1, 0.2, 0.3], "dctm": []})
+    assert ids(retrieve(store, "q", k=3, product=("dctm", "cm"))) == ["cm0", "cm1", "cm2"]
+
+
+def test_more_products_than_places_still_gives_each_one_passage():
+    store = PerProductStore({"a": [0.3, 0.31], "b": [0.1, 0.11], "c": [0.2]})
+    assert ids(retrieve(store, "q", k=1, product=("a", "b", "c"))) == ["b0", "c0", "a0"]
+
+
+def test_every_product_is_among_the_passages_with_hybrid_search():
+    class Keywords(FakeKeywordSearch):
+        def __call__(self, question, embedding, filters, limit):
+            self.calls.append(filters)
+            return []
+
+    store, keywords = PerProductStore({"cm": [0.1, 0.11, 0.12], "dctm": [0.4]}), Keywords([])
+    docs = retrieve(store, "q", k=3, product=["cm", "dctm"], hybrid=Hybrid(keywords))
+    assert ids(docs) == ["cm0", "dctm0", "cm1"]
+    assert keywords.calls == [{"product": "cm"}, {"product": "dctm"}] and store.embeddings.embedded == ["q"]
+
+
+def test_a_single_product_in_a_list_is_an_ordinary_filter():
+    store = FakeStore([])
+    retrieve(store, "q", product=("documentum",))
+    retrieve(store, "q", product=())
+    assert [call["filter"] for call in store.calls] == [{"product": "documentum"}, None]

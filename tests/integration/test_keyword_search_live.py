@@ -87,6 +87,15 @@ def test_the_column_and_index_are_added_to_an_existing_table_and_filled(env):
     ensure_text_search(db_url, TABLE)  # a second time changes nothing and doesn't fail
 
 
+def test_two_products_are_searched_together_and_no_other(env):
+    names = ("two-a", "two-b", "two-c")
+    env["store"].add_documents([_chunk(f"Quokka setting of {name}.", version="8.8", product=name) for name in names])
+    vector = retrieve(env["store"], "quokka", k=2, product=("two-a", "two-b"))
+    assert {d.metadata["product"] for d in vector} == {"two-a", "two-b"}
+    hybrid = retrieve(env["store"], "quokka", k=5, product=("two-a", "two-b"), hybrid=Hybrid(env["search"]))
+    assert {d.metadata["product"] for d in hybrid} == {"two-a", "two-b"}
+
+
 def test_new_chunks_are_indexed_by_the_database(env):
     env["store"].add_documents([_chunk("Zebra-77 appears only here.", version="9.9")])
     hits = _search(env, "zebra-77", {"version": "9.9"})

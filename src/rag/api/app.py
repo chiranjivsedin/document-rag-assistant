@@ -39,6 +39,8 @@ from rag.api.schemas import (
     IngestConflictResponse,
     IngestJobResponse,
     IngestReportBody,
+    ProductScope,
+    ScopedProduct,
 )
 from rag.auth.manage import UserAdmin
 from rag.auth.sessions import Authenticator
@@ -58,6 +60,7 @@ from rag.generation.prompts import NO_ANSWER
 from rag.health import check_services
 from rag.ingestion.pipeline import IngestReport
 from rag.question_log import QuestionLog, log_entry
+from rag.retrieval.scope import SearchScope, choose_scope, question_replied_to, rewrite_fits
 from rag.service import (
     Services,
     ask,
@@ -176,6 +179,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         named in the question counts, and the reply asks for the product when it isn't clear."""
         started = time.monotonic()
         comparison: dict | None = None  # for the log: the range, then also what the comparison covered
+        scope = SearchScope()  # the products an ordinary question is searched in
         history = history_of(request)
         rewritten: str | None = None  # a follow-up rewritten into a complete question; None = searched as asked
 
@@ -190,6 +194,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                     doc_type=request.doc_type, tags=request.tags, k=request.k,
                     model=settings.llm_model, outcome=outcome, status=status, elapsed_ms=elapsed,
                     answer=answer, passages=passages or [], error=error, comparison=comparison,
+                    searched_products=list(scope.codes),
                     standalone_question=rewritten, history_turns=len(history),
                 ))
 
@@ -203,7 +208,12 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         try:
             question = request.question
             direct = direct_comparison(get_tags, question, history)
-            if direct is None and history and settings.follow_ups:
+            replied_to = None
+            if direct is None and history:
+                replied_to = question_replied_to(question, history, get_tags().categories())
+            if replied_to is not None:  # which product was meant: the same question again, about that product
+                question = rewritten = replied_to
+            elif direct is None and history and settings.follow_ups:
                 rewrite = standalone_question(get_services(), question, history, follow_up_products())
                 if rewrite.rewritten and (not looks_like_comparison(question) or keeps_versions(
                         question, rewrite.question, known_versions(get_tags()))):
@@ -232,10 +242,21 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 comparison = {**comparison, **info.model_dump(by_alias=True), "pending": coverage.pending,
                               "items_given": len(result.retrieved), "items_cited": len(result.sources)}
             else:
+                categories = get_tags().categories()
+                scope = choose_scope(request.product, request.question, question, categories, history)
+                if rewritten is not None and replied_to is None and not rewrite_fits(
+                        request.question, rewritten, scope, categories):
+                    question, rewritten = request.question, None
+                if scope.clarification is not None:
+                    rewritten = None
+                    elapsed = elapsed_ms()
+                    record("clarification", 200, elapsed, answer=scope.clarification)
+                    return ChatResponse(answer=scope.clarification, no_answer=False, sources=[],
+                                        model=settings.llm_model, model_used=False, elapsed_ms=elapsed)
                 chosen = any(code for codes in (request.tags or {}).values() for code in codes)
                 sources = tag_sources(get_tags(), request.tags) if chosen else None
                 result = ask(get_services(), question, k=request.k, version=request.version,
-                             product=request.product, doc_type=request.doc_type, sources=sources,
+                             product=scope.codes or None, doc_type=request.doc_type, sources=sources,
                              history=history)
         except TagNotFound as error:
             raise HTTPException(status_code=422, detail=str(error)) from None
@@ -263,6 +284,10 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             model_used=result.model_used,
             elapsed_ms=elapsed,
             comparison=info,
+            product_scope=ProductScope(
+                products=[ScopedProduct(code=code, label=label) for code, label in zip(scope.codes, scope.labels)],
+                chosen_by=scope.chosen_by, overruled=list(scope.overruled), unrecognised=list(scope.unrecognised),
+            ) if scope.codes else None,
             standalone_question=rewritten,
         )
 
@@ -431,7 +456,8 @@ def failure_message(error: Exception) -> str:
 
 def history_of(request: ChatRequest) -> list[ConversationTurn]:
     """The conversation's earlier turns sent with a question (none for a first question)."""
-    return [ConversationTurn(question=turn.question, answer=turn.answer) for turn in request.history or []]
+    return [ConversationTurn(question=turn.question, answer=turn.answer,
+                             products=tuple(code for code in turn.products if code)) for turn in request.history or []]
 
 
 def _source(number: int, doc: Document) -> ChatSource:

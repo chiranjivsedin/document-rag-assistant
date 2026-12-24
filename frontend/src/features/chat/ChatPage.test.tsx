@@ -4,9 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ReactNode } from "react";
 
-import type { ChatResponse, TagCategory } from "../../api/types";
+import type { ChatResponse, ProductScope, TagCategory } from "../../api/types";
 import { TagsContext, type TagsState } from "../tags/useTags";
-import { ChatPage } from "./ChatPage";
+import { ChatPage, recentTurns } from "./ChatPage";
 
 // Fixed master lists, provided as the app's TagsProvider would (no GET /tags in these tests).
 const TAGS: TagCategory[] = [
@@ -671,6 +671,46 @@ describe("ChatPage: filters from the master lists", () => {
     expect(screen.queryByText(/Answered by/)).toBeNull();
   });
 
+  const scope = (more: Partial<ProductScope> = {}): ProductScope => ({
+    products: [{ code: "documentum", label: "Documentum" }], chosen_by: "question", overruled: [], unrecognised: [],
+    ...more,
+  });
+
+  it.each([
+    [scope(), "Searched only Documentum documents, as named in your question."],
+    [scope({ chosen_by: "conversation" }), "Searched only Documentum documents, as this conversation is about."],
+    [scope({ products: [...scope().products, { code: "cm", label: "Content Management" }] }),
+      "Searched only Documentum and Content Management documents, as named in your question."],
+    [scope({ chosen_by: "filter", overruled: ["Content Management"] }),
+      "Searched only Documentum documents, as set in the Product filter. Your question also mentions Content " +
+        "Management: change the filter to search there."],
+    [scope({ unrecognised: ["InfoArchive"] }),
+      "Searched only Documentum documents, as named in your question. InfoArchive isn't a product in this library."],
+  ])("says which products were searched", async (product_scope, text) => {
+    answer({ ...ANSWERED, product_scope });
+    render(<ChatPage />, { wrapper });
+    await ask("Which databases are supported?");
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(within(screen.getByRole("list", { name: "Search scope" })).queryByText("all documents")).toBeNull();
+  });
+
+  it("names the product when its documents have no answer", async () => {
+    answer({ ...ANSWERED, no_answer: true, answer: "I don't know based on the available documents.", sources: [], product_scope: scope() });
+    render(<ChatPage />, { wrapper });
+    await ask("Which databases does Documentum support?");
+    expect(await screen.findByText("No answer found in the Documentum documents.")).toBeTruthy();
+    expect(screen.getByText(/^Searched only Documentum documents/)).toBeTruthy();
+  });
+
+  it("shows no product line when the whole library was searched", async () => {
+    answer({ ...ANSWERED, product_scope: null });
+    const { container } = render(<ChatPage />, { wrapper });
+    await ask("What is deprecated?");
+    await screen.findByText(/^Answered by/);
+    expect(container.textContent).not.toMatch(/Searched only/);
+    expect(screen.getByText("all documents")).toBeTruthy();
+  });
+
   it("shows a question back about the product as plain text, not as a comparison", async () => {
     const text = "Which product do you want to compare?";
     answer({ ...ANSWERED, answer: text, sources: [], comparison: null, model_used: false });
@@ -679,6 +719,7 @@ describe("ChatPage: filters from the master lists", () => {
     await screen.findByText(text);
     expect(container.textContent).not.toMatch(/Compared|prepared release-note changes|Answered|No version selected/);
     expect(screen.queryByRole("region", { name: "Sources" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Search scope" })).toBeNull(); // nothing was searched
   });
 
   it("doesn't say versions were compared when the product has no release notes", async () => {
@@ -852,6 +893,18 @@ describe("ChatPage: follow-up questions send the conversation", () => {
     await askAndWait(user, "And in 23.4?", /Third answer/);
     expect(requests[2].history).toEqual([{ question: "What is deprecated?", answer: "First answer [1]." }]);
   }, 15_000);
+
+  it("sends the product an answer was searched in with its turn, but not one the filter chose", () => {
+    const turn = (id: number, product_scope: ProductScope | null) => ({
+      id, startedAt: 0, status: "answered" as const, request: { question: `Question ${id}?` },
+      response: { ...ANSWERED, answer: "Answer.", product_scope },
+    });
+    const scope = (chosen_by: ProductScope["chosen_by"]): ProductScope => ({
+      products: [{ code: "documentum", label: "Documentum" }], chosen_by, overruled: [], unrecognised: [],
+    });
+    const turns = [turn(1, scope("question")), turn(2, scope("conversation")), turn(3, scope("filter")), turn(4, null)];
+    expect(recentTurns(turns).map((sent) => sent.products)).toEqual([["documentum"], ["documentum"], undefined, undefined]);
+  });
 
   it("a new chat starts with no history", async () => {
     const requests = replies("First answer [1].", "Fresh answer [1].");

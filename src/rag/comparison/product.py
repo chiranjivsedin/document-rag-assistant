@@ -29,6 +29,9 @@ OTHER_PRODUCTS = (
 # next to a recognised product they are part of it ("Content Server in Content Management").
 FORMER_NAMES = ("Content Server", "Content Suite", "Extended ECM", "Livelink", "xECM")
 
+# Longer names of a listed product (by code) that hold another product's name.
+FULL_NAMES = {"documentum": ("Documentum Content Management", "Documentum CM")}
+
 _VERSION = re.compile(r"(?<![\w.])v?\d+(?:\.\d+)+(?![\w])", re.IGNORECASE)
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 # Words before a name: "changed in Foobar", "new for the foobar".
@@ -108,6 +111,17 @@ def first_product(text: str, categories: Iterable[TagCategory]) -> str | None:
     return text[spans[0][0]:spans[0][1]] if spans else None
 
 
+def named_products(text: str, categories: Iterable[TagCategory]) -> tuple[list[str], list[str]]:
+    """The codes of the master list's products named, and the names of other products."""
+    return _names(text, _products(categories))
+
+
+def replace_name(text: str, name: str, new: str) -> str:
+    """The text with a product's name replaced, however it is spaced or capitalised."""
+    pattern = _pattern(name)
+    return pattern.sub(lambda _: new, text) if pattern else text
+
+
 def only_names_products(text: str, categories: Iterable[TagCategory]) -> bool:
     """Whether the text is nothing but a product's name ("Documentum", "for Documentum, please")."""
     rest, count = _blank(text, _spans(text, _products(categories)))
@@ -136,13 +150,21 @@ def words_of(texts: Iterable[str]) -> set[str]:
     return {word.lower() for text in texts for word in _WORD.findall(text)}
 
 
+def not_recognised(name: str) -> str:
+    return f"I don't recognise \u201c{name}\u201d as a product in this library,"
+
+
 def _not_recognised(name: str) -> str:
-    return f"I don't recognise \u201c{name}\u201d as a product in this library, so I haven't compared anything."
+    return f"{not_recognised(name)} so I haven't compared anything."
+
+
+def offer(active: list[str]) -> str:
+    """The products to choose from, after a clarification's opening."""
+    return f" Products you can ask about: {', '.join(active)}." if active else ""
 
 
 def _ask(reason: str, opening: str, active: list[str]) -> ProductChoice:
-    offer = f" Products you can ask about: {', '.join(active)}." if active else ""
-    return ProductChoice(clarification=opening + offer, reason=reason, can_reply=bool(active))
+    return ProductChoice(clarification=opening + offer(active), reason=reason, can_reply=bool(active))
 
 
 def _listed(names: list[str]) -> str:
@@ -157,7 +179,8 @@ def _pattern(name: str) -> re.Pattern | None:
 def _spans(text: str, values: list[TagValue]) -> list[tuple[int, int, str | None, str]]:
     """(start, end, code or None, name) of every product named, in order. Where names overlap the longest counts
     ("Documentum D2", not "Documentum"), and at the same length the master list's."""
-    names = [(value.code, name) for value in values for name in dict.fromkeys((value.label, value.code))]
+    names = [(value.code, name) for value in values
+             for name in dict.fromkeys((value.label, value.code, *FULL_NAMES.get(value.code, ())))]
     names += [(None, name) for name in (*OTHER_PRODUCTS, *FORMER_NAMES)]
     found = [(m.start(), m.end(), code, name) for code, name in names if (pattern := _pattern(name))
              for m in pattern.finditer(text)]

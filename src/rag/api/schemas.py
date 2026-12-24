@@ -34,6 +34,10 @@ class HistoryTurn(BaseModel):
 
     question: Question
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    products: list[Filter] = Field(
+        default_factory=list, max_length=20,
+        description="Codes of the products its answer was searched in (product_scope), unless the Product filter chose "
+                    "them. A follow-up naming no product stays with the conversation's most recent ones")
 
 
 class ChatRequest(BaseModel):
@@ -80,6 +84,21 @@ class ComparisonInfo(BaseModel):
         description="Releases in the range left out: no release note in the library, or not prepared yet")
 
 
+class ScopedProduct(BaseModel):
+    code: str
+    label: str
+
+
+class ProductScope(BaseModel):
+    """The products an ordinary answer was searched in: nothing from another product was looked at."""
+
+    products: list[ScopedProduct]
+    chosen_by: Literal["filter", "question", "conversation"] = Field(
+        description="The Product filter, the question as typed, or the earlier question a follow-up refers to")
+    overruled: list[str] = Field(description="Products the question names that the Product filter overruled")
+    unrecognised: list[str] = Field(description="Products the question also names that aren't in the master list")
+
+
 class ChatResponse(BaseModel):
     answer: str
     no_answer: bool = Field(description="True when the documents don't contain the answer")
@@ -93,6 +112,9 @@ class ChatResponse(BaseModel):
     comparison: ComparisonInfo | None = Field(
         default=None, description="Set when the question compared two versions (answered from the release notes' "
                                   "extracted changes; the version and document type filters don't apply)")
+    product_scope: ProductScope | None = Field(
+        default=None, description="The products searched, for an ordinary answer. None = the whole library (no "
+                                  "product filtered on or named), a version comparison, or a question back")
     standalone_question: str | None = Field(
         default=None, description="Set when a follow-up question (sent with history) was rewritten into a complete "
                                   "question: what was searched and answered. None = the question as asked")

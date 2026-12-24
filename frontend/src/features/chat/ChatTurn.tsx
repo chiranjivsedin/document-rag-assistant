@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { DEFAULT_TOP_K, type ChatRequest, type ChatResponse, type TagCategory } from "../../api/types";
+import { DEFAULT_TOP_K, type ChatRequest, type ChatResponse, type ProductScope, type TagCategory } from "../../api/types";
 import { ElapsedTimer } from "../../components/ElapsedTimer";
 import { ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { CheckIcon, CopyIcon, InfoIcon, RetryIcon, SparkIcon } from "../../components/Icons";
@@ -30,13 +30,17 @@ interface Props {
 
 /** The search scope a question was asked with, as chips, with the master lists' labels. A version comparison uses
  * only the product filter and reads the prepared release-note changes, so it shows just those. */
-function scopeChips(request: ChatRequest, categories: TagCategory[], comparison: boolean, showTechnical: boolean): string[] {
+function scopeChips(
+  request: ChatRequest, categories: TagCategory[], comparison: boolean, showTechnical: boolean, named: string[],
+): string[] {
   const label = (key: string, code: string) => labelFor(categories, key, code);
   if (comparison) {
     return [...(request.product ? [`product ${label("product", request.product)}`] : []), "release notes"];
   }
   const chips = [
-    request.product && `product ${label("product", request.product)}`,
+    request.product
+      ? `product ${label("product", request.product)}`
+      : named.length > 0 && `${named.length === 1 ? "product" : "products"} ${joinNames(named)}`,
     request.version && `version ${label("version", request.version)}`,
     request.doc_type && `type ${label("doc_type", request.doc_type)}`,
     ...Object.entries(request.tags ?? {}).map(
@@ -49,6 +53,10 @@ function scopeChips(request: ChatRequest, categories: TagCategory[], comparison:
   return [...(filters.length ? filters : ["all documents"]), ...passages];
 }
 
+function joinNames(names: string[]): string {
+  return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
 export function turnElementId(id: number): string {
   return `turn-${id}`;
 }
@@ -56,6 +64,9 @@ export function turnElementId(id: number): string {
 /** One question and what came back for it: waiting, an answer with sources, an error, or cancelled. */
 export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, showTechnical = true }: Props) {
   const comparison = turn.status === "answered" && Boolean(turn.response.comparison);
+  const named = turn.status === "answered" ? (turn.response.product_scope?.products ?? []).map((p) => p.label) : [];
+  // A question back about the product: nothing was searched, so there is no scope to show.
+  const askedBack = turn.status === "answered" && turn.response.model_used === false && !turn.response.comparison;
   const retry = (
     <button type="button" className="button button-ghost" onClick={() => onRetry(turn.request)} disabled={!canRetry}>
       <RetryIcon />
@@ -67,13 +78,15 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, s
     <article className="turn" id={turnElementId(turn.id)} aria-label={`Question: ${turn.request.question}`}>
       <header className="turn-head">
         <h2 className="turn-question">{turn.request.question}</h2>
-        <ul className="scope" aria-label="Search scope">
-          {scopeChips(turn.request, categories, comparison, showTechnical).map((chip) => (
-            <li key={chip} className="tag">
-              {chip}
-            </li>
-          ))}
-        </ul>
+        {!askedBack && (
+          <ul className="scope" aria-label="Search scope">
+            {scopeChips(turn.request, categories, comparison, showTechnical, named).map((chip) => (
+              <li key={chip} className="tag">
+                {chip}
+              </li>
+            ))}
+          </ul>
+        )}
       </header>
 
       {turn.status === "waiting" && (
@@ -159,8 +172,7 @@ function versionHint(response: ChatResponse): string | null {
   );
   if (versions.length === 0) return null;
   if (versions.length === 1) return `No version selected: these passages are all from ${versions[0]}.`;
-  const list = `${versions.slice(0, -1).join(", ")} and ${versions[versions.length - 1]}`;
-  return `No version selected: these passages come from ${list}. Choose a version for exact facts.`;
+  return `No version selected: these passages come from ${joinNames(versions)}. Choose a version for exact facts.`;
 }
 
 /** A follow-up the server rewrote into a complete question: what it searched for, so a wrong rewrite is visible and
@@ -168,6 +180,26 @@ function versionHint(response: ChatResponse): string | null {
 function SearchedFor({ question }: { question?: string | null }) {
   if (!question) return null;
   return <p className="hint searched-for">Searched for: “{question}”</p>;
+}
+
+const CHOSEN_BY: Record<ProductScope["chosen_by"], string> = {
+  filter: "as set in the Product filter",
+  question: "as named in your question",
+  conversation: "as this conversation is about",
+};
+
+/** Which product's documents were searched, and what the question names that wasn't. */
+function ScopeNote({ scope }: { scope?: ProductScope | null }) {
+  if (!scope) return null;
+  const { overruled, unrecognised } = scope;
+  return (
+    <p className="hint answer-scope">
+      Searched only {joinNames(scope.products.map((product) => product.label))} documents, {CHOSEN_BY[scope.chosen_by]}.
+      {overruled.length > 0 && ` Your question also mentions ${joinNames(overruled)}: change the filter to search there.`}
+      {unrecognised.length > 0 &&
+        ` ${joinNames(unrecognised)} ${unrecognised.length === 1 ? "isn't a product" : "aren't products"} in this library.`}
+    </p>
+  );
 }
 
 function Answer({ turnId, response, versionChosen, showTechnical }: {
@@ -203,14 +235,19 @@ function Answer({ turnId, response, versionChosen, showTechnical }: {
   const written = `Answered ${showTechnical ? `by ${response.model} ` : ""}in ${seconds} s`;
   const meta = nothingCompared ? "" : response.model_used === false ? listed : written;
 
+  const scoped = joinNames((response.product_scope?.products ?? []).map((product) => product.label));
+
   if (response.no_answer) {
     return (
       <div className="answer answer-none">
         <div className="answer-none-head">
           <InfoIcon />
-          <p className="answer-title">No answer found in the documents.</p>
+          <p className="answer-title">
+            No answer found in the {scoped && `${scoped} `}documents.
+          </p>
         </div>
         <SearchedFor question={response.standalone_question} />
+        <ScopeNote scope={response.product_scope} />
         {response.answer.trim() !== NO_ANSWER && <p>{response.answer}</p>}
         <p className="hint">
           {showTechnical
@@ -289,6 +326,7 @@ function Answer({ turnId, response, versionChosen, showTechnical }: {
           </h3>
         </div>
         <SearchedFor question={response.standalone_question} />
+        <ScopeNote scope={response.product_scope} />
         {response.comparison && !nothingCompared && (
           <p className="hint answer-scope">
             Compared {response.comparison.from} → {response.comparison.to} ({response.comparison.versions_covered.length}{" "}

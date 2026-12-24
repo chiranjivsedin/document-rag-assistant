@@ -98,7 +98,13 @@ interface Props {
  */
 export function recentTurns(turns: Turn[]): HistoryTurn[] {
   return turns
-    .flatMap((turn) => (turn.status === "answered" ? [{ question: turn.request.question, answer: turn.response.answer }] : []))
+    .flatMap((turn): HistoryTurn[] => {
+      if (turn.status !== "answered") return [];
+      const { answer, product_scope: scope } = turn.response;
+      // A product the filter chose ends with the filter: clearing it is how a person widens the search again.
+      const products = scope && scope.chosen_by !== "filter" ? { products: scope.products.map(({ code }) => code) } : {};
+      return [{ question: turn.request.question, answer, ...products }];
+    })
     .slice(-MAX_HISTORY_TURNS)
     .map((turn) => ({ ...turn, answer: turn.answer.slice(0, MAX_HISTORY_ANSWER) }));
 }

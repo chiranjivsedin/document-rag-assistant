@@ -13,3 +13,4 @@ class ConversationTurn:
 
     question: str
     answer: str
+    products: tuple[str, ...] = ()  # codes of the products its answer was searched in, unless the filter chose them

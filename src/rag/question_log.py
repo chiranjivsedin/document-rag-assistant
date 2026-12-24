@@ -65,13 +65,15 @@ def log_entry(
     comparison: dict | None = None,
     standalone_question: str | None = None,
     history_turns: int = 0,
+    searched_products: Sequence[str] = (),
 ) -> dict:
-    """One log entry. `outcome`: "answered", "no_answer", "clarification" (a comparison asked back which
-    product is meant), "unavailable" or "error"; `passages`: every passage given to
+    """One log entry. `outcome`: "answered", "no_answer", "clarification" (asked back which product
+    is meant), "unavailable" or "error"; `passages`: every passage given to
     the model, numbered as the answer cites them; `error`: a client-safe reason (never an exception's message);
     `comparison`: set for a version comparison (its range, product, coverage and how many items were given and cited);
     `standalone_question`: the complete question a follow-up was rewritten into (what was searched), with
-    `history_turns` earlier turns sent along."""
+    `history_turns` earlier turns sent along; `searched_products`: the products an ordinary question was searched in,
+    from the filter or the question (none = the whole library)."""
     cited = cited_numbers(answer or "")
     return {
         "time": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
@@ -79,6 +81,7 @@ def log_entry(
         "standalone_question": standalone_question,
         "history_turns": history_turns,
         "product": product,
+        "searched_products": list(searched_products),
         "version": version,
         "doc_type": doc_type,
         "tags": None if tags is None else {key: list(codes) for key, codes in tags.items()},

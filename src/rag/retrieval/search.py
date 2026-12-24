@@ -62,7 +62,7 @@ def retrieve(
     question: str,
     k: int = DEFAULT_K,
     version: str | None = None,
-    product: str | None = None,
+    product: str | Sequence[str] | None = None,
     prefer: Preference | None = None,
     hybrid: Hybrid | None = None,
     doc_type: str | None = None,
@@ -74,23 +74,51 @@ def retrieve(
     keyword rankings are fused (see fuse()) and each chunk says which search found it in metadata["found_by"]
     ("vector", "keyword" or "both"). With `prefer`, see choose(). With `sources`, only chunks of those source files
     are searched (an empty set finds nothing). With `dedupe_versions` and no `version`, a passage repeated across
-    versions counts once, as its newest version (see drop_version_duplicates())."""
-    filters = {name: value for name, value in (("version", version), ("product", product), ("doc_type", doc_type))
-               if value}
+    versions counts once, as its newest version (see drop_version_duplicates()). With several products, each
+    is searched on its own and they take turns, best passage first, so every product that has a match is among the
+    results (at least one passage each, even when that is more than k)."""
     if sources is not None and not sources:
         return []
+    products = [product] if product is None or isinstance(product, str) else list(dict.fromkeys(product)) or [None]
+    # One embedding for all the products' searches: with one search the store embeds the question itself.
+    embedding = store.embeddings.embed_query(question) if len(products) > 1 else None
+    found = [_search(store, question, k, {name: value for name, value in
+                                          (("version", version), ("product", code), ("doc_type", doc_type)) if value},
+                     prefer, hybrid, sources, dedupe_versions and not version, embedding) for code in products]
+    if len(found) == 1:
+        return found[0]
+    turns = sorted(((rank, doc.metadata["distance"], position, doc) for position, docs in enumerate(found)
+                    for rank, doc in enumerate(docs)), key=lambda turn: turn[:3])
+    return [doc for *_, doc in turns[:max(k, len(products))]]
+
+
+def _search(
+    store: VectorStore,
+    question: str,
+    k: int,
+    filters: dict[str, str],
+    prefer: Preference | None,
+    hybrid: Hybrid | None,
+    sources: Set[str] | None,
+    dedupe: bool,
+    embedding: list[float] | None,
+) -> list[Document]:
+    """The k best chunks within `filters`, see retrieve(). `embedding`: the question's, when already computed."""
     store_filter: dict[str, object] = dict(filters)
     if sources is not None:
         store_filter["source"] = {"$in": sorted(sources)}  # the store ANDs the fields of one filter dict
     active = prefer is not None and prefer.slots > 0
-    dedupe = dedupe_versions and not version
     if hybrid is None:
         fetch = k * CANDIDATES_PER_RESULT if active or dedupe else k
-        results = store.similarity_search_with_score(question, k=fetch, filter=store_filter or None)
+        if embedding is None:
+            results = store.similarity_search_with_score(question, k=fetch, filter=store_filter or None)
+        else:
+            results = store.similarity_search_with_score_by_vector(embedding, k=fetch, filter=store_filter or None)
         candidates = _with_distance(results)
     else:
         fetch = k * CANDIDATES_PER_RESULT  # deeper lists, so a passage only one search finds can still rank
-        embedding = store.embeddings.embed_query(question)  # once, for both searches
+        if embedding is None:
+            embedding = store.embeddings.embed_query(question)  # once, for both searches
         results = store.similarity_search_with_score_by_vector(embedding, k=fetch, filter=store_filter or None)
         vector_hits = _with_distance(results)
         if sources is None:

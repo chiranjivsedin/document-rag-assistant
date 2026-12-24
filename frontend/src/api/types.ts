@@ -77,6 +77,7 @@ export interface ChatRequest {
 export interface HistoryTurn {
   question: string;
   answer: string; // cut to MAX_HISTORY_ANSWER characters
+  products?: string[]; // the products its answer was searched in, so follow-ups stay there; not the filter's
 }
 
 // The same limits as ChatRequest.history in src/rag/api/schemas.py (4 turns; answers up to 4,000 characters there,
@@ -103,6 +104,14 @@ export interface ComparisonScope {
   versions_missing: string[]; // releases in the range not covered: no release note, or not prepared yet
 }
 
+/** The products an ordinary answer was searched in; nothing from another product was looked at. */
+export interface ProductScope {
+  products: { code: string; label: string }[];
+  chosen_by: "filter" | "question" | "conversation"; // conversation: the earlier question a follow-up refers to
+  overruled: string[]; // products the question names that the Product filter overruled
+  unrecognised: string[]; // products the question also names that aren't in the master list
+}
+
 export interface ChatResponse {
   answer: string;
   no_answer: boolean; // true when the documents don't contain the answer; sources is then empty
@@ -111,6 +120,7 @@ export interface ChatResponse {
   model_used?: boolean; // false when no model wrote the answer (a comparison listed from its prepared changes)
   elapsed_ms: number;
   comparison?: ComparisonScope | null; // set when the question was answered as a version comparison
+  product_scope?: ProductScope | null; // null: the whole library, a comparison, or a question back
   // Set when a follow-up (sent with history) was rewritten into a complete question: what was searched and answered.
   standalone_question?: string | null;
 }
