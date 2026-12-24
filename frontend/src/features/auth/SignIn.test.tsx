@@ -72,9 +72,10 @@ describe("Signing in", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Sign in" });
     await signInAs(user, " asha ", PASSWORD);
-    const sidebar = await screen.findByRole("complementary", { name: "Main menu" });
-    expect(within(sidebar).getByText("Asha Rao")).toBeTruthy();
-    expect(within(sidebar).getByText("asha")).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Account: Asha Rao" }));
+    const account = within(screen.getByRole("group", { name: "Account" }));
+    expect(account.getByText("Asha Rao")).toBeTruthy();
+    expect(account.getByText("Signed in as asha")).toBeTruthy();
     expect(await screen.findByText("All services running")).toBeTruthy();
   });
 
@@ -136,11 +137,13 @@ describe("Signing in", () => {
     expect(urls(fetch)[0]).toBe("/auth/me");
   });
 
-  it("shows admin next to an administrator's name", async () => {
+  it("shows an administrator the same account details as anyone else, without a role", async () => {
     server({ signedIn: true, user: ADMIN });
     render(<App />);
-    const sidebar = await screen.findByRole("complementary", { name: "Main menu" });
-    expect(within(sidebar).getByText("lead · admin")).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: /^Account: / }));
+    const account = within(screen.getByRole("group", { name: "Account" }));
+    expect(account.getByText("Signed in as lead")).toBeTruthy();
+    expect(account.queryByText(/administrator/i)).toBeNull();
   });
 
   it("offers to try again when the session can't be checked", async () => {
@@ -159,11 +162,12 @@ describe("Signing in", () => {
 });
 
 describe("Signing out and sessions ending", () => {
-  it("signs out from the sidebar and returns to the sign-in page", async () => {
+  it("signs out from the account menu and returns to the sign-in page", async () => {
     const { fetch, state } = server({ signedIn: true });
     const user = userEvent.setup();
     render(<App />);
     await screen.findByRole("complementary", { name: "Main menu" });
+    await user.click(screen.getByRole("button", { name: /^Account: / }));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(state.signedIn).toBe(false);
@@ -179,6 +183,7 @@ describe("Signing out and sessions ending", () => {
     vi.mocked(globalThis.fetch).mockImplementationOnce(async () => {
       throw new TypeError("Failed to fetch");
     });
+    await user.click(screen.getByRole("button", { name: /^Account: / }));
     await user.click(screen.getByRole("button", { name: "Sign out" }));
     expect((await screen.findByRole("alert")).textContent).toContain("You are still signed in.");
     expect(screen.getByRole("complementary", { name: "Main menu" })).toBeTruthy();

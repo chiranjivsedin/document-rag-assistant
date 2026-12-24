@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 
 import { HealthAlert, HealthStatus, useHealth } from "./components/Health";
 import {
@@ -8,16 +8,13 @@ import {
   IndexIcon,
   LogoMark,
   MenuIcon,
-  MonitorIcon,
-  MoonIcon,
   PlusIcon,
   StackIcon,
-  SunIcon,
   TagIcon,
   UsersIcon,
 } from "./components/Icons";
-import { useTheme, type Theme } from "./components/theme";
 import type { CurrentUser } from "./api/types";
+import { AccountMenu } from "./features/auth/AccountMenu";
 import { ChangePasswordDialog } from "./features/auth/ChangePasswordDialog";
 import { SignInPage } from "./features/auth/SignInPage";
 import { AuthProvider, useAuth } from "./features/auth/useAuth";
@@ -58,12 +55,6 @@ const ICONS: Record<TabId, ComponentType> = {
 export function tabsFor(role: string): Tab[] {
   return TABS.filter((tab) => !tab.adminOnly || role === "admin");
 }
-
-const THEMES: Array<{ value: Theme; label: string; icon: ComponentType }> = [
-  { value: "system", label: "System", icon: MonitorIcon },
-  { value: "light", label: "Light", icon: SunIcon },
-  { value: "dark", label: "Dark", icon: MoonIcon },
-];
 
 function tabFromHash(tabs: Tab[]): TabId {
   const id = window.location.hash.slice(1);
@@ -111,8 +102,6 @@ function AuthGate() {
 }
 
 function AppShell({ user }: { user: CurrentUser }) {
-  const { signOut } = useAuth();
-  const [signOutProblem, setSignOutProblem] = useState<string | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
   const isAdmin = user.role === "admin";
   const tabs = tabsFor(user.role);
@@ -121,7 +110,7 @@ function AppShell({ user }: { user: CurrentUser }) {
   const [chatSession, setChatSession] = useState(0); // a new value starts a fresh conversation
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [theme, setTheme] = useTheme();
+  const accountButton = useRef<HTMLButtonElement>(null);
   const health = useHealth();
 
   useEffect(() => {
@@ -162,9 +151,9 @@ function AppShell({ user }: { user: CurrentUser }) {
   const tab = tabs.find((t) => t.id === current) ?? tabs[0];
   const model = health.state.kind === "ok" ? (health.state.health.llm_model ?? null) : null;
 
-  const leave = () => {
-    setSignOutProblem(null);
-    signOut().catch(() => setSignOutProblem("Couldn't sign out: the server can't be reached. You are still signed in."));
+  const closePasswordDialog = () => {
+    setChangingPassword(false);
+    accountButton.current?.focus();
   };
 
   // Every section stays mounted while another tab is open, so a pending answer, a running ingestion job's polling
@@ -239,52 +228,13 @@ function AppShell({ user }: { user: CurrentUser }) {
         )}
 
         <div className="sidebar-foot">
-          <div className="account">
-            <span className="account-avatar" aria-hidden="true">
-              {user.display_name.trim().charAt(0).toUpperCase() || "?"}
-            </span>
-            <span className="account-text">
-              <span className="account-name" title={user.display_name}>{user.display_name}</span>
-              <span className="account-detail">
-                {user.username}
-                {user.role === "admin" ? " · admin" : ""}
-              </span>
-            </span>
-            <button type="button" className="button button-ghost button-small" onClick={leave}>
-              Sign out
-            </button>
-          </div>
-          <button type="button" className="link-button account-password" onClick={() => setChangingPassword(true)}>
-            Change password
-          </button>
-          {signOutProblem && (
-            <p className="field-problem" role="alert">
-              {signOutProblem}
-            </p>
-          )}
           <HealthStatus state={health.state} onRecheck={health.recheck} />
-          <div className="theme-switch" role="radiogroup" aria-label="Theme">
-            {THEMES.map(({ value, label, icon: Icon }) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={theme === value}
-                className={theme === value ? "theme-option theme-current" : "theme-option"}
-                onClick={() => setTheme(value)}
-                title={label}
-              >
-                <Icon />
-                <span className="sr-only">{label}</span>
-              </button>
-            ))}
-          </div>
         </div>
       </aside>
 
       <div className="backdrop" onClick={() => setMenuOpen(false)} aria-hidden="true" />
       {changingPassword && (
-        <ChangePasswordDialog username={user.username} onClose={() => setChangingPassword(false)} />
+        <ChangePasswordDialog username={user.username} onClose={closePasswordDialog} />
       )}
 
       <div className="main">
@@ -306,6 +256,7 @@ function AppShell({ user }: { user: CurrentUser }) {
               {model}
             </span>
           )}
+          <AccountMenu user={user} onChangePassword={() => setChangingPassword(true)} buttonRef={accountButton} />
         </header>
 
         <div className="content">

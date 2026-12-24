@@ -516,9 +516,12 @@ textarea {
 
 .theme-option {
   flex: 1;
-  display: grid;
-  place-items: center;
-  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  font-size: 12.5px;
   border-radius: 8px;
   color: var(--text-3);
   transition: background-color 120ms ease, color 120ms ease;
@@ -556,12 +559,14 @@ textarea {
 }
 
 .topbar h1 {
+  margin-right: auto; /* the model and the account menu sit at the end */
+  white-space: nowrap;
   font-size: 15px;
   font-weight: 600;
 }
 
 .model-chip {
-  margin-left: auto;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -2622,6 +2627,10 @@ textarea {
     padding: 0 12px;
   }
 
+  .account-button-name {
+    display: none; /* the avatar is enough; the panel shows the name */
+  }
+
   .content {
     padding: 20px 16px 0;
   }
@@ -2825,15 +2834,69 @@ textarea {
   color: var(--text-3);
 }
 
-/* The signed-in user, above the service status in the sidebar. */
-.account {
+/* The signed-in user at the end of the top bar, and the panel it opens. */
+.account-menu {
+  position: relative;
+  flex: none;
+}
+.account-button {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 6px 8px 8px;
+  gap: 8px;
+  height: 40px;
+  padding: 0 8px 0 6px;
+  border-radius: 10px;
+  color: var(--text-2);
+}
+.account-button:hover,
+.account-button[aria-expanded="true"] {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.account-button-name {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+.account-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(280px, calc(100vw - 24px));
+  padding: 6px;
   border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+}
+.account-who {
+  display: grid;
+  padding: 8px 10px 12px;
+}
+.account-theme {
+  display: grid;
+  gap: 6px;
+  padding: 12px 10px;
+  margin-bottom: 6px;
+  border-block: 1px solid var(--border);
+}
+.account-action {
+  display: block;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text);
+}
+.account-action:hover {
+  background: var(--surface-3);
+}
+.account-panel .field-problem {
+  margin: 4px 10px 8px;
 }
 .account-avatar {
   flex: none;
@@ -2847,24 +2910,19 @@ textarea {
   font-size: 13px;
   font-weight: 600;
 }
-.account-text {
-  display: grid;
-  min-width: 0;
-  flex: 1;
-}
 .account-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text);
 }
 .account-detail {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 11.5px;
+  font-size: 12.5px;
   color: var(--text-3);
 }
 
@@ -2938,23 +2996,7 @@ textarea {
   margin: 0;
 }
 
-/* The sidebar's "Change password" link and the dialog it opens. */
-.link-button {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  font-size: 12.5px;
-  cursor: pointer;
-  justify-self: start;
-}
-.link-button:hover {
-  text-decoration: underline;
-}
-.account-password {
-  margin: -4px 0 0 8px;
-}
+/* The Change password dialog, opened from the account menu. */
 .dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -2987,4 +3029,11 @@ textarea {
   margin: 0;
   font-size: 12.5px;
   color: var(--text-3);
+}
+
+/* Phones: no room for the model beside the title and the account menu; the sidebar's status names it. */
+@media (max-width: 480px) {
+  .model-chip {
+    display: none;
+  }
 }

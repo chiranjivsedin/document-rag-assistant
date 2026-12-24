@@ -184,6 +184,7 @@ describe("App: theme and menu", () => {
   it("switches the theme and remembers it in this browser", async () => {
     await renderApp();
     const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Account: Team Lead" }));
     const themes = screen.getByRole("radiogroup", { name: "Theme" });
     expect(within(themes).getByRole("radio", { name: "System" }).getAttribute("aria-checked")).toBe("true");
     await user.click(within(themes).getByRole("radio", { name: "Dark" }));
@@ -232,9 +233,10 @@ describe("App: roles", () => {
     expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => url === "/users")).toBe(false);
   });
 
-  it("Change password in the sidebar opens the dialog, for every role", async () => {
+  it("Change password in the account menu opens the dialog, for every role", async () => {
     vi.stubGlobal("fetch", signedIn(answer, READER));
     await renderApp();
+    await userEvent.click(screen.getByRole("button", { name: "Account: Asha Rao" }));
     await userEvent.click(screen.getByRole("button", { name: "Change password" }));
     expect(screen.getByRole("dialog", { name: "Change your password" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
