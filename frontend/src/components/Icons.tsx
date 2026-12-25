@@ -182,6 +182,15 @@ export const SettingsIcon = () => (
   </Icon>
 );
 
+export const ArchitectureIcon = () => (
+  <Icon>
+    <rect x="8.5" y="3.5" width="7" height="5" rx="1.2" />
+    <rect x="3" y="15.5" width="7" height="5" rx="1.2" />
+    <rect x="14" y="15.5" width="7" height="5" rx="1.2" />
+    <path d="M12 8.5V12M6.5 15.5V12h11v3.5" />
+  </Icon>
+);
+
 /** The app mark: a rounded tile with an open page and a citation dot. */
 export const UsersIcon = () => (
   <Icon>

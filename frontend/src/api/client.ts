@@ -1,6 +1,7 @@
 // Small fetch wrapper for the RAG API. URLs are relative: Vite's dev proxy (vite.config.ts) forwards them to uvicorn.
 
 import type {
+  Architecture,
   ChatRequest,
   CurrentUser,
   ChatResponse,
@@ -319,6 +320,17 @@ export async function changeUser(id: number, change: UserChange): Promise<UserRe
 /** POST /users/{id}/temporary-password (admin): a new temporary password; the old one and the user's sessions end. */
 export async function resetUserPassword(id: number): Promise<TemporaryPassword> {
   return (await sendJson(`/users/${id}/temporary-password`, "POST")) as TemporaryPassword;
+}
+
+/** GET /architecture (admin): how the app works, for the Architecture page. */
+export async function getArchitecture(signal?: AbortSignal): Promise<Architecture> {
+  const response = await send("/architecture", { signal });
+  const body = await readJson(response);
+  if (response.ok && Array.isArray((body as Partial<Architecture> | undefined)?.overview?.layers)) {
+    return body as Architecture;
+  }
+  if (response.ok) throw new ApiError(response.status, "The architecture came back in an unexpected form.");
+  throw failure(response, body);
 }
 
 /** PUT /auth/password: change your own password. 400 = the current one is wrong; other sessions end. */

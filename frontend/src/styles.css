@@ -2989,3 +2989,368 @@ textarea {
     margin: 0 0 0 16px; /* in line with the text beside the icon */
   }
 }
+
+/* ---------- Architecture (administrators) ---------- */
+
+.arch-page {
+  max-width: 1240px;
+}
+
+.arch-intro {
+  display: grid;
+  gap: 8px;
+  max-width: 78ch;
+  color: var(--text-2);
+}
+
+/* The page's sections. */
+.arch-menu {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.arch-menu button {
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.arch-menu button:hover {
+  background: var(--surface-3);
+}
+
+.arch-menu button[aria-current="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.arch-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+
+.arch-diagram {
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.arch-diagram > .hint {
+  margin-bottom: 14px;
+}
+
+.arch-diagram {
+  --names: 88px; /* the rows' names, left of the boxes and clear of the lines */
+}
+
+.arch-layer {
+  display: grid;
+  grid-template-columns: var(--names) minmax(0, 1fr);
+  align-items: center;
+}
+
+.arch-layer h3 {
+  line-height: 1.35;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+
+/* The lines between two rows are drawn by column (see Diagram.tsx), so the columns must have no gap: the space
+   between boxes is each box's own margin. */
+.arch-row {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+}
+
+.arch-node {
+  display: grid;
+  gap: 2px;
+  align-content: center;
+  min-height: 62px;
+  margin: 0 4px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.arch-node:hover {
+  border-color: var(--accent);
+}
+
+.arch-node-name {
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text);
+}
+
+.arch-node-tagline,
+.arch-node-now {
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--text-2);
+}
+
+.arch-node-now {
+  overflow-wrap: anywhere;
+  color: var(--accent-text);
+}
+
+.arch-node-linked {
+  border-color: var(--accent);
+}
+
+.arch-node[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.arch-links {
+  display: block;
+  width: calc(100% - var(--names));
+  height: 34px;
+  margin-left: var(--names);
+}
+
+.arch-links path {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.arch-links .arch-link-on {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+/* A flow: numbered steps joined by a line. */
+.arch-steps {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arch-steps li {
+  position: relative;
+}
+
+.arch-steps li + li::before {
+  content: "";
+  position: absolute;
+  left: 27px;
+  top: -14px;
+  height: 14px;
+  border-left: 1.5px solid var(--border-strong);
+}
+
+.arch-step {
+  grid-template-columns: 26px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 9px 14px;
+}
+
+.arch-step-number {
+  display: grid;
+  grid-row: 1 / span 2;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 12.5px;
+  font-weight: 650;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.arch-step-buttons {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arch-detail .arch-example {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.arch-safeguards {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.arch-safeguards div {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 4px 20px;
+  font-size: 14px;
+}
+
+.arch-safeguards div + div {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.arch-safeguards dt {
+  font-weight: 600;
+}
+
+.arch-safeguards dd {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.arch-detail {
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 88px);
+  overflow-y: auto;
+  scroll-margin-top: 80px;
+}
+
+.arch-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.arch-detail-head h3 {
+  font-size: 17px;
+}
+
+.arch-detail h4 {
+  margin-bottom: 3px;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.arch-detail p,
+.arch-detail li {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.arch-detail ul,
+.arch-outside {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.arch-outside li {
+  font-size: 14px;
+  color: var(--text-2);
+}
+
+.arch-detail .arch-files,
+.arch-detail .arch-connections {
+  padding-left: 0;
+  list-style: none;
+}
+
+.arch-files code {
+  font-family: var(--mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.arch-connection {
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+.arch-connection:hover {
+  text-decoration: underline;
+}
+
+.arch-features {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 20px;
+}
+
+.arch-features ul {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arch-features li {
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+
+.arch-features strong {
+  display: block;
+  color: var(--text);
+}
+
+@media (max-width: 1150px) {
+  .arch-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arch-detail {
+    position: static;
+    max-height: none;
+  }
+}
+
+/* Phones: boxes in one column, where the lines can't be drawn; the explanation names the connections instead. */
+@media (max-width: 700px) {
+  .arch-layer {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .arch-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .arch-links {
+    display: none;
+  }
+
+  .arch-safeguards div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .arch-links + .arch-layer {
+    margin-top: 16px;
+  }
+
+  .arch-node {
+    min-height: 0;
+    margin: 0;
+  }
+}

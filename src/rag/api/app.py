@@ -21,6 +21,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from langchain_core.documents import Document
 
+from rag.api.architecture import architecture_routes
 from rag.api.auth import RequireSignIn, auth_routes, current_user, require_role
 from rag.api.comparison import comparison_routes
 from rag.api.documents import UploadSizeLimit, document_routes
@@ -437,6 +438,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     app.include_router(auth_routes(settings, get_auth, get_user_admin))
     app.include_router(user_routes(get_user_admin))
+    app.include_router(architecture_routes())
     app.include_router(document_routes(settings, get_library, jobs, start_indexing_if_idle))
     app.include_router(tag_routes(settings, get_tags))
     app.include_router(comparison_routes(settings, get_change_store, get_tags, jobs, prepare_jobs))

@@ -18,6 +18,7 @@ export default defineConfig({
       "/comparison": API,
       "/auth": API,
       "/users": API,
+      "/architecture": API,
     },
   },
   test: {

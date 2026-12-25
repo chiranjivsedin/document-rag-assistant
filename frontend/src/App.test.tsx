@@ -267,16 +267,17 @@ describe("App: roles", () => {
     expect(tabsFor("user").map((tab) => tab.id)).toEqual(["chat", "documents"]);
   });
 
-  it("an administrator also sees Tags, Indexing and Users", async () => {
+  it("an administrator also sees Tags, Indexing, Users and Architecture", async () => {
     await renderApp();
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(
-      ["Chat", "Documents", "Tags", "Indexing", "Users"]);
+      ["Chat", "Documents", "Tags", "Indexing", "Users", "Architecture"]);
     const labels = (group: string) =>
       within(screen.getByRole("tablist", { name: group })).getAllByRole("tab").map((tab) => tab.textContent);
     expect(labels("Sections")).toEqual(["Chat", "Documents"]);
-    expect(labels("Manage")).toEqual(["Tags", "Indexing", "Users"]);
+    expect(labels("Manage")).toEqual(["Tags", "Indexing", "Users", "Architecture"]);
     expect(screen.getByRole("heading", { name: "Manage" })).toBeTruthy();
-    expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(["tags", "ingestion", "users"]);
+    expect(TABS.filter((tab) => tab.adminOnly).map((tab) => tab.id)).toEqual(
+      ["tags", "ingestion", "users", "architecture"]);
   });
 
   it("only an administrator sees the answer settings; an ordinary user asks with the default", async () => {
@@ -293,13 +294,14 @@ describe("App: roles", () => {
     expect(JSON.parse(String(init?.body))).toEqual({ question: "Q?" });
   });
 
-  it("an ordinary user who opens an administrator tab by its address gets Chat", async () => {
+  it.each(["Users", "Architecture"])("an ordinary user who opens %s by its address gets Chat", async (label) => {
+    const path = `/${label.toLowerCase()}`;
     vi.stubGlobal("fetch", signedIn(answer, READER));
-    window.location.hash = "#users";
+    window.location.hash = `#${label.toLowerCase()}`;
     await renderApp();
     expect(selectedTab()?.textContent).toBe("Chat");
-    expect(screen.queryByRole("heading", { name: "Users" })).toBeNull();
-    expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => url === "/users")).toBe(false);
+    expect(screen.queryByRole("heading", { name: label })).toBeNull();
+    expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => url === path)).toBe(false);
   });
 
   it("Change password in the account menu opens the dialog, for every role", async () => {

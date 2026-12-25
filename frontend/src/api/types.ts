@@ -250,3 +250,48 @@ export interface ComparisonStatus {
   total_estimated_cost: number;
   last_job: PrepareJob | null;
 }
+
+/** GET /architecture (administrators): fixed text about how the app works, written in src/rag/api/architecture.py. */
+export type BuildStatus = "built" | "partial" | "planned" | "not_built";
+
+/** What the page tells about anything that can be selected. */
+export interface Explained {
+  id: string;
+  name: string;
+  tagline: string;
+  status: BuildStatus;
+  what: string;
+  why: string;
+  how: string[];
+  receives: string;
+  produces: string;
+  files: string[];
+}
+
+export interface ArchitectureComponent extends Explained {
+  connections: { to: string; how: string }[]; // `to` is another component's id
+}
+
+/** A section that explains a process step by step. */
+export interface ArchitectureFlow {
+  id: string;
+  name: string;
+  intro: string;
+  steps: (Explained & { example: string })[];
+  safeguards: { problem: string; handling: string }[];
+}
+
+export interface ArchitectureLayer {
+  name: string;
+  components: ArchitectureComponent[];
+}
+
+export interface Architecture {
+  overview: {
+    summary: string[];
+    layers: ArchitectureLayer[]; // the diagram's rows, top to bottom
+    outside: string[]; // what is sent to services outside our server
+    features: { name: string; status: BuildStatus; note: string }[];
+  };
+  flows: ArchitectureFlow[];
+}

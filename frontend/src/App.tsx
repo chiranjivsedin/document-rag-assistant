@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 
 
 import { HealthAlert, useHealth } from "./components/Health";
 import {
+  ArchitectureIcon,
   ChatIcon,
   CloseIcon,
   FolderIcon,
@@ -13,6 +14,7 @@ import {
   UsersIcon,
 } from "./components/Icons";
 import type { CurrentUser } from "./api/types";
+import { ArchitecturePage } from "./features/architecture/ArchitecturePage";
 import { AccountMenu } from "./features/auth/AccountMenu";
 import { ChangePasswordDialog } from "./features/auth/ChangePasswordDialog";
 import { ChooseNewPasswordPage } from "./features/auth/ChooseNewPasswordPage";
@@ -35,6 +37,7 @@ export const TABS = [
   { id: "tags", label: "Tags", adminOnly: true },
   { id: "ingestion", label: "Indexing", adminOnly: true },
   { id: "users", label: "Users", adminOnly: true },
+  { id: "architecture", label: "Architecture", adminOnly: true },
 ] as const;
 
 type Tab = (typeof TABS)[number];
@@ -46,6 +49,7 @@ const ICONS: Record<TabId, ComponentType> = {
   tags: StackIcon,
   ingestion: IndexIcon,
   users: UsersIcon,
+  architecture: ArchitectureIcon,
 };
 
 /** The tabs a user with this role sees. */
@@ -192,6 +196,13 @@ function AppShell({ user }: { user: CurrentUser }) {
     tags: <TagsPage canEdit={isAdmin} />,
     ingestion: <IngestPage />,
     users: <UsersPage active={current === "users"} currentUsername={user.username} />,
+    architecture: (
+      <ArchitecturePage
+        active={current === "architecture"}
+        answeringModel={known?.llm_model}
+        embeddingModel={known?.embedding_model}
+      />
+    ),
   };
 
   return (
