@@ -209,6 +209,8 @@ OVERVIEW = Overview(
         Feature(name="Saved chats", status="planned", note="A chat is lost when the page is reloaded."),
         Feature(name="Sign-in lockout", status="planned", note="Repeated wrong passwords don't block an account yet."),
         Feature(name="Audit log", status="planned", note="There is no record of who changed what."),
+        Feature(name="API rate limits and usage quotas", status="planned",
+                note="Nothing limits how many questions a person can ask, or what they cost."),
         Feature(name="Scanned PDFs", status="not_built", note="Only PDFs with selectable text can be indexed."),
         Feature(name="Vector index", status="not_built", note="Search may slow down as the library grows."),
     ],
