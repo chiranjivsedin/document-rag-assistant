@@ -140,6 +140,29 @@ def test_the_flows_numbers_match_the_code():
     assert f"Up to {MAX_TURNS} earlier turns" in answering
 
 
+def test_the_folder_example_is_read_as_labelled(tmp_path):
+    from rag.ingestion.loaders import file_metadata
+
+    path, notes, files = [], {}, 0
+    for entry in FLOWS["ingestion"].folders.tree:
+        path[entry.depth:] = [entry.name.rstrip("/")]
+        notes[entry.depth] = entry.note
+        if entry.name.endswith("/"):
+            continue
+        files += 1
+        file = tmp_path.joinpath(*path)
+        file.parent.mkdir(parents=True)
+        file.write_text("text")
+        labels = file_metadata(file, tmp_path / "documents")
+        assert [labels["product"], labels["version"], labels["doc_type"]] == path[1:4]
+        assert [notes[1], notes[2], notes[3]] == ["Product", "Version", "Document type"]
+    assert files == 2
+    higher = tmp_path / "documents" / "content-management" / "other.txt"
+    higher.write_text("text")
+    labels = file_metadata(higher, tmp_path / "documents")
+    assert labels["product"] == "content-management" and labels["version"] is None and labels["doc_type"] is None
+
+
 def test_the_answering_example_takes_the_route_described():
     from rag.comparison.question import parse_comparison
     from rag.dms.tags import TagCategory, TagValue

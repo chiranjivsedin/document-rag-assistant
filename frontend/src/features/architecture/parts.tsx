@@ -1,4 +1,6 @@
-import type { ArchitectureFeature, ArchitectureGrid, BuildStatus } from "../../api/types";
+import type { CSSProperties } from "react";
+
+import type { ArchitectureFeature, ArchitectureFolders, ArchitectureGrid, BuildStatus } from "../../api/types";
 import { STATUS, StatusBadge } from "./DetailPanel";
 
 /** What is built and what isn't, grouped by status. */
@@ -24,6 +26,30 @@ export function FeatureList({ title, features }: { title: string; features: Arch
             </ul>
           </div>
         ))}
+      </div>
+    </section>
+  );
+}
+
+export function FolderGuide({ folders }: { folders: ArchitectureFolders }) {
+  return (
+    <section className="panel-card">
+      <h3>{folders.title}</h3>
+      <p className="arch-folder-intro">{folders.intro}</p>
+      <div className="arch-folders">
+        <ul className="arch-tree" aria-label="Example folders">
+          {folders.tree.map(({ depth, name, note }, index) => (
+            <li key={index} style={{ "--depth": depth } as CSSProperties}>
+              <code>{name}</code>
+              {note && <span>{note}</span>}
+            </li>
+          ))}
+        </ul>
+        <ul className="arch-outside">
+          {folders.lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
       </div>
     </section>
   );

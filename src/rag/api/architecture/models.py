@@ -54,6 +54,20 @@ class Grid(BaseModel):
     rows: list[list[str]]
 
 
+class Folder(BaseModel):
+    """A folder or file of an example tree, listed top to bottom."""
+    depth: int
+    name: str  # a folder's ends with /
+    note: str = ""
+
+
+class FolderGuide(BaseModel):
+    title: str
+    intro: str
+    tree: list[Folder]
+    lines: list[str]
+
+
 class Flow(BaseModel):
     """A section that explains a process step by step."""
     id: str
@@ -61,6 +75,7 @@ class Flow(BaseModel):
     intro: str
     steps: list[Step]
     safeguards: list[Safeguard]
+    folders: FolderGuide | None = None
     grids: list[Grid] = []
     features: list[Feature] = []  # what is missing or limited
 

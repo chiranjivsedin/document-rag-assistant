@@ -285,6 +285,14 @@ export interface ArchitectureGrid {
   rows: string[][];
 }
 
+/** An example folder tree, listed top to bottom, with what each level means. */
+export interface ArchitectureFolders {
+  title: string;
+  intro: string;
+  tree: { depth: number; name: string; note: string }[];
+  lines: string[];
+}
+
 /** A section that explains a process step by step. */
 export interface ArchitectureFlow {
   id: string;
@@ -292,6 +300,7 @@ export interface ArchitectureFlow {
   intro: string;
   steps: (Explained & { example: string })[];
   safeguards: { problem: string; handling: string }[];
+  folders: ArchitectureFolders | null;
   grids: ArchitectureGrid[];
   features: ArchitectureFeature[]; // what is missing or limited
 }

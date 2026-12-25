@@ -1,6 +1,6 @@
 """Ingestion: how a document becomes searchable."""
 
-from rag.api.architecture.models import Flow, Safeguard, Step
+from rag.api.architecture.models import Flow, Folder, FolderGuide, Safeguard, Step
 
 INGESTION = Flow(
     id="ingestion", name="Ingestion",
@@ -134,6 +134,29 @@ INGESTION = Flow(
             files=["src/rag/dms/tracking.py", "src/rag/api/jobs.py"],
         ),
     ],
+    folders=FolderGuide(
+        title="How documents are organised",
+        intro="The folders are not only for tidiness. The app reads a document's product, version and document type "
+              "from them, and uses these labels to search only the right documents.",
+        tree=[
+            Folder(depth=0, name="documents/"),
+            Folder(depth=1, name="content-management/", note="Product"),
+            Folder(depth=2, name="24.4/", note="Version"),
+            Folder(depth=3, name="release-notes/", note="Document type"),
+            Folder(depth=4, name="notes.pdf"),
+            Folder(depth=3, name="admin-guide/", note="Document type"),
+            Folder(depth=4, name="guide.pdf"),
+        ],
+        lines=[
+            "Uploading: you choose the labels, and the app puts the file in the matching folder.",
+            "Copying files in by hand: you choose the folder, and the app reads the labels from it. In a wrong folder "
+            "a file gets wrong labels, and its text can appear in answers about another version.",
+            "A file placed higher up is still indexed, but some labels are missing. A search limited to a product or "
+            "version it doesn't have won't find it.",
+            "Extra tags that administrators add are kept in the database, not in folders. A document can have several, "
+            "and changing them never moves the file.",
+        ],
+    ),
     safeguards=[
         Safeguard(problem="A file is damaged or protected by a password",
                   handling="Only that file fails. The others are still indexed."),

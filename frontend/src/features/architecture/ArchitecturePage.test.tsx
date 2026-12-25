@@ -36,6 +36,8 @@ const CONTENT: Architecture = {
     id: "ingestion", name: "Ingestion", intro: "How a file becomes searchable.",
     steps: ["Read", "Cut", "Store"].map((name) => ({ ...component(name, name), example: `${name} example` })),
     safeguards: [{ problem: "A file is damaged", handling: "Only that file fails." }],
+    folders: { title: "Folders", intro: "Labels come from folders.", lines: ["Uploading: you choose."],
+      tree: [{ depth: 0, name: "docs/", note: "" }, { depth: 1, name: "24.4/", note: "Version" }] },
     grids: [{ title: "Roles", columns: ["Action", "User"], rows: [["Ask", "Yes"], ["Delete", "No"]] }],
     features: [{ name: "Lockout", status: "planned", note: "Not yet." }],
   }],
@@ -131,6 +133,13 @@ describe("ArchitecturePage", () => {
     const row = within(screen.getByRole("table", { name: "Roles" })).getByRole("row", { name: "Delete No" });
     expect(within(row).getByRole("rowheader").textContent).toBe("Delete");
     expect(screen.getByRole("heading", { name: "Still missing" })).toBeTruthy();
+  });
+
+  it("shows how documents are organised", async () => {
+    await open("Ingestion");
+    const tree = within(screen.getByRole("list", { name: "Example folders" }));
+    expect(tree.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["docs/", "24.4/Version"]);
+    expect(screen.getByText("Uploading: you choose.")).toBeTruthy();
   });
 
   it("explains a table and follows its links from both sides", async () => {

@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 
 import type { ArchitectureFlow } from "../../api/types";
 import { DetailPanel, reveal } from "./DetailPanel";
-import { FeatureList, Grids } from "./parts";
+import { FeatureList, FolderGuide, Grids } from "./parts";
 
 /** A process as numbered steps, with the selected step explained beside them. */
 export function Flow({ flow }: { flow: ArchitectureFlow }) {
@@ -74,6 +74,7 @@ export function Flow({ flow }: { flow: ArchitectureFlow }) {
         )}
       </div>
 
+      {flow.folders && <FolderGuide folders={flow.folders} />}
       <Grids grids={flow.grids} />
 
       <section className="panel-card">
