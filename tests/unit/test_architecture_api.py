@@ -1,18 +1,21 @@
-"""GET /architecture: administrators only, and its text points at things that exist."""
+"""GET /architecture: administrators only, and its text agrees with the code."""
 
+import re
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from rag.api import app as api
-from rag.api.architecture import FLOWS, OVERVIEW
+from rag.api.architecture import ARCHITECTURE
 from rag.config import get_settings
 
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = get_settings({"DATABASE_URL": "postgresql://rag:secret@127.0.0.1:5433/rag"})
-COMPONENTS = [component for layer in OVERVIEW.layers for component in layer.components]
-STEPS = [step for flow in FLOWS for step in flow.steps]
+FLOWS = {flow.id: flow for flow in ARCHITECTURE.flows}
+STEPS = [step for flow in ARCHITECTURE.flows for step in flow.steps]
+COMPONENTS = [component for layer in ARCHITECTURE.overview.layers for component in layer.components]
+TABLES = {table.name: table for group in ARCHITECTURE.database.groups for table in group.tables}
 
 
 @pytest.fixture
@@ -34,29 +37,87 @@ def test_an_ordinary_user_is_refused(client, as_ordinary_user):
     assert response.json() == {"detail": "Only an administrator can do this."}
 
 
-def test_every_component_is_explained_and_its_files_exist():
-    for flow in FLOWS:
+def test_every_menu_entry_has_its_section():
+    ids = [section.id for section in ARCHITECTURE.sections]
+    assert len(set(ids)) == len(ids)
+    assert set(ids) == {"overview", "database", *FLOWS}
+
+
+def test_everything_is_explained_and_its_files_exist():
+    for flow in ARCHITECTURE.flows:
         assert len({step.id for step in flow.steps}) == len(flow.steps) and flow.safeguards
     assert all(step.example for step in STEPS)
-    ids = [component.id for component in COMPONENTS]
-    assert len(set(ids)) == len(ids)
-    for component in COMPONENTS + STEPS:
-        assert all([component.what, component.why, component.how, component.receives, component.produces]), component.id
-        assert component.files and all((ROOT / file).is_file() for file in component.files), component.id
-    for component in COMPONENTS:
-        assert all(connection.to in ids and connection.to != component.id for connection in component.connections)
+    for item in STEPS + COMPONENTS:
+        assert all([item.what, item.why, item.how, item.receives, item.produces]), item.id
+        assert item.files and all((ROOT / file).is_file() for file in item.files), item.id
 
 
 def test_every_component_is_connected():
-    linked = {c.id for c in COMPONENTS if c.connections} | {link.to for c in COMPONENTS for link in c.connections}
-    assert linked == {component.id for component in COMPONENTS}
+    ids = [component.id for component in COMPONENTS]
+    assert len(set(ids)) == len(ids)
+    links = [(component.id, link.to) for component in COMPONENTS for link in component.connections]
+    assert all(to in ids and to != start for start, to in links)
+    assert {end for link in links for end in link} == set(ids)
+
+
+def test_the_tables_are_the_ones_the_code_creates():
+    for table in TABLES.values():
+        code = "".join((ROOT / file).read_text(encoding="utf-8") for file in table.files)
+        for column in table.columns:
+            assert re.search(rf"\b{column.name}\b", code), (table.name, column.name)
+        assert all(link.to in TABLES for link in table.links)
+    # PostgreSQL's own links are exactly the ones shown as such.
+    code = [path.read_text(encoding="utf-8") for path in (ROOT / "src/rag").rglob("*.py")]
+    created = sum(len(re.findall(r"\bREFERENCES \{", text)) for text in code)
+    assert created == sum(link.kind == "foreign_key" for table in TABLES.values() for link in table.links)
+    for group in ARCHITECTURE.database.groups:  # drawn as a chain: each table is linked to the next
+        for one, other in zip(group.tables, group.tables[1:]):
+            assert other.name in [k.to for k in one.links] or one.name in [k.to for k in other.links]
+
+
+def test_the_roles_are_the_ones_the_api_applies():
+    from rag.api.auth import USER_ROUTES
+
+    routes = {
+        "Ask questions": ("POST", "/chat"),
+        "Read and download documents": ("GET", "/documents/{document_id}/file"),
+        "Change their own password": ("PUT", "/auth/password"),
+        "Upload documents": ("POST", "/documents"),
+        "Delete documents": ("DELETE", "/documents/{document_id}"),
+        "Edit tags": ("PUT", "/documents/{document_id}/tags"),
+        "Start indexing": ("POST", "/documents/ingest"),
+        "Prepare release notes": ("POST", "/comparison/prepare"),
+        "Manage users": ("POST", "/users"),
+        "See this page": ("GET", "/architecture"),
+    }
+    shown = {action: (user, admin) for action, user, admin in FLOWS["security"].grids[0].rows}
+    assert shown == {action: ("Yes" if route in USER_ROUTES else "No", "Yes") for action, route in routes.items()}
+
+
+def test_the_comparison_and_security_numbers_match_the_code():
+    from rag.auth.manage import TEMPORARY_PASSWORD_LIFETIME
+    from rag.auth.passwords import MIN_LENGTH
+    from rag.comparison.answer import COMPACT_ABOVE
+    from rag.comparison.extract import BATCH_OVERLAP, BATCH_PAGES, MIN_QUOTE_CHARS
+    from rag.comparison.question import ComparisonQuery, parse_comparison
+
+    comparison, security = FLOWS["comparison"].model_dump_json(), FLOWS["security"].model_dump_json()
+    assert f"{BATCH_PAGES} pages at a time" in comparison and BATCH_OVERLAP == 1
+    assert f"shorter than {MIN_QUOTE_CHARS} characters" in comparison and f"Above {COMPACT_ABOVE} items" in comparison
+    asked = parse_comparison("What changed between 23.4 and 24.4?", ["22.4", "23.4", "24.4", "25.1"])
+    assert asked == ComparisonQuery(low="23.4", high="24.4", topic=asked.topic, only=None)
+    assert parse_comparison("What is new since 23.4?", ["23.4", "24.4", "25.1"]).high == "25.1"
+    assert f"at least {MIN_LENGTH} characters" in security
+    assert f"for {TEMPORARY_PASSWORD_LIFETIME.days} days" in security
+    assert f"lasts {get_settings({}).session_hours} hours" in security
+    assert len(TABLES) == 10 and "ten tables" in ARCHITECTURE.database.intro
 
 
 def test_the_numbers_in_the_text_match_the_code():
     from rag.config import DEFAULT_PASSAGES
     from rag.generation.conversation import MAX_TURNS
 
-    text = OVERVIEW.model_dump_json()
+    text = ARCHITECTURE.overview.model_dump_json()
     assert f"{DEFAULT_PASSAGES['anthropic']} with Claude or {DEFAULT_PASSAGES['ollama']} with Ollama" in text
     assert f"up to {MAX_TURNS} earlier turns" in text and f"last {MAX_TURNS} answered turns" in text
     assert f"about {get_settings({}).chunk_size:,} characters" in text
@@ -68,7 +129,7 @@ def test_the_flows_numbers_match_the_code():
     from rag.retrieval.search import CANDIDATES_PER_RESULT
 
     defaults = get_settings({})
-    ingestion, answering = (flow.model_dump_json() for flow in FLOWS)
+    ingestion, answering = (FLOWS[name].model_dump_json() for name in ("ingestion", "answering"))
     assert f"about {defaults.chunk_size:,} characters" in ingestion and f"up to {defaults.chunk_overlap}" in ingestion
     assert f"{defaults.max_upload_mb} MB" in ingestion
     assert CANDIDATES_PER_RESULT == 4 and "four times" in answering
@@ -92,7 +153,7 @@ def test_the_answering_example_takes_the_route_described():
                 TagValue(id=2, category_key="product", code="documentum", label="Documentum", active=True,
                          sort_order=1)]
     lists = [TagCategory(key="product", label="Product", builtin=True, multiple=False, values=products)]
-    assert question in FLOWS[1].intro
+    assert question in FLOWS["answering"].intro
     assert parse_comparison(question, versions) is None
     assert parse_comparison("What changed between 23.4 and 24.4?", versions) is not None
     scope = choose_scope(None, question, question, lists,

@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { getArchitecture } from "../../api/client";
-import type { Architecture, BuildStatus } from "../../api/types";
+import type { Architecture } from "../../api/types";
 import { describeError, ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
-import { Connections, DetailPanel, reveal, STATUS, StatusBadge } from "./DetailPanel";
-import { Diagram } from "./Diagram";
+import { Database } from "./Database";
+import { Explorer } from "./Explorer";
 import { Flow } from "./Flow";
+import { FeatureList } from "./parts";
 
 interface Props {
   active: boolean; // the tab is open: the text is only asked for then
@@ -55,23 +56,24 @@ export function ArchitecturePage({ active, answeringModel, embeddingModel }: Pro
     );
   }
   const flow = content.flows.find((f) => f.id === section);
+  let shown: ReactNode;
+  if (flow) shown = <Flow key={flow.id} flow={flow} />;
+  else if (section === "database") shown = <Database database={content.database} />;
+  else {
+    shown = (
+      <Overview overview={content.overview} now={{ "language-model": answeringModel, embeddings: embeddingModel }} />
+    );
+  }
   return (
     <div className="page arch-page">
       <nav className="arch-menu" aria-label="Architecture sections">
-        {[{ id: "overview", name: "Overview" }, ...content.flows].map(({ id, name }) => (
+        {content.sections.map(({ id, name }) => (
           <button key={id} type="button" aria-current={id === section} onClick={() => setSection(id)}>
             {name}
           </button>
         ))}
       </nav>
-      {flow ? (
-        <Flow key={flow.id} flow={flow} />
-      ) : (
-        <Overview
-          overview={content.overview}
-          now={{ "language-model": answeringModel, embeddings: embeddingModel }}
-        />
-      )}
+      {shown}
     </div>
   );
 }
@@ -80,17 +82,6 @@ function Overview({ overview, now }: {
   overview: Architecture["overview"];
   now: Record<string, string | undefined>;
 }) {
-  const all = overview.layers.flatMap((layer) => layer.components);
-  const [selected, setSelected] = useState(all[0]?.id ?? "");
-  const component = all.find((c) => c.id === selected);
-  const panel = useRef<HTMLElement>(null);
-
-  function select(id: string) {
-    setSelected(id);
-    reveal(panel.current);
-  }
-
-  const statuses = (Object.keys(STATUS) as BuildStatus[]).filter((s) => overview.features.some((f) => f.status === s));
   return (
     <>
       <div className="arch-intro">
@@ -98,16 +89,7 @@ function Overview({ overview, now }: {
           <p key={paragraph}>{paragraph}</p>
         ))}
       </div>
-
-      <div className="arch-split">
-        <Diagram layers={overview.layers} selected={selected} now={now} onSelect={select} />
-        {component && (
-          <DetailPanel item={component} panelRef={panel}>
-            <Connections component={component} all={all} onSelect={setSelected} />
-          </DetailPanel>
-        )}
-      </div>
-
+      <Explorer layers={overview.layers} now={now} />
       <section className="panel-card">
         <h3>What leaves our server</h3>
         <ul className="arch-outside">
@@ -116,27 +98,7 @@ function Overview({ overview, now }: {
           ))}
         </ul>
       </section>
-
-      <section className="panel-card">
-        <h3>What is built</h3>
-        <div className="arch-features">
-          {statuses.map((status) => (
-            <div key={status}>
-              <StatusBadge status={status} />
-              <ul>
-                {overview.features
-                  .filter((feature) => feature.status === status)
-                  .map((feature) => (
-                    <li key={feature.name}>
-                      <strong>{feature.name}</strong>
-                      {feature.note}
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          ))}
-        </div>
-      </section>
+      <FeatureList title="What is built" features={overview.features} />
     </>
   );
 }

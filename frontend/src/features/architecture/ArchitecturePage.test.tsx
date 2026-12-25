@@ -14,6 +14,9 @@ function component(id: string, name: string, connections: ArchitectureComponent[
 }
 
 const CONTENT: Architecture = {
+  sections: ["overview", "ingestion", "database"].map((id) => ({
+    id, name: id[0].toUpperCase() + id.slice(1),
+  })),
   overview: {
     summary: ["It answers questions."],
     layers: [
@@ -33,7 +36,19 @@ const CONTENT: Architecture = {
     id: "ingestion", name: "Ingestion", intro: "How a file becomes searchable.",
     steps: ["Read", "Cut", "Store"].map((name) => ({ ...component(name, name), example: `${name} example` })),
     safeguards: [{ problem: "A file is damaged", handling: "Only that file fails." }],
+    grids: [{ title: "Roles", columns: ["Action", "User"], rows: [["Ask", "Yes"], ["Delete", "No"]] }],
+    features: [{ name: "Lockout", status: "planned", note: "Not yet." }],
   }],
+  database: {
+    intro: "Two tables.",
+    groups: [{ name: "People", tables: ["users", "sessions"].map((name) => ({
+      name, tagline: `${name} tagline`, what: `${name} what`, why: `${name} why`,
+      columns: [{ name: "id", note: `${name} id` }],
+      links: name === "sessions" ? [{ to: "users", kind: "foreign_key", how: "One user each." }] : [],
+      written_by: "Sign-in.", read_by: "Every request.", files: [`src/${name}.py`],
+    })) }],
+    notes: [{ title: "What is not here", lines: ["Chats."] }],
+  },
 };
 
 const detail = () => within(screen.getByRole("region", { name: "Explanation" }));
@@ -103,6 +118,31 @@ describe("ArchitecturePage", () => {
     await userEvent.click(box("3"));
     expect(detail().getByText("Store example")).toBeTruthy();
     expect(button("Next").disabled).toBe(true);
+  });
+
+  async function open(section: string) {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(CONTENT)));
+    render(<ArchitecturePage active />);
+    await userEvent.click(await screen.findByRole("button", { name: section }));
+  }
+
+  it("shows a process's table and what is still missing", async () => {
+    await open("Ingestion");
+    const row = within(screen.getByRole("table", { name: "Roles" })).getByRole("row", { name: "Delete No" });
+    expect(within(row).getByRole("rowheader").textContent).toBe("Delete");
+    expect(screen.getByRole("heading", { name: "Still missing" })).toBeTruthy();
+  });
+
+  it("explains a table and follows its links from both sides", async () => {
+    await open("Database");
+    expect(document.querySelector(".arch-join-foreign_key")?.textContent).toBe("Foreign key");
+    expect(detail().getByRole("heading", { level: 3 }).textContent).toBe("users");
+    expect(detail().getByText("users id")).toBeTruthy();
+    await userEvent.click(detail().getByRole("button", { name: "sessions" }));
+    expect(box("sessions").getAttribute("aria-pressed")).toBe("true");
+    expect(detail().getByText(/One user each/)).toBeTruthy();
+    expect(detail().getByRole("button", { name: "users" })).toBeTruthy();
+    expect(screen.getByText("Chats.")).toBeTruthy();
   });
 
   it("shows a failure and tries again", async () => {

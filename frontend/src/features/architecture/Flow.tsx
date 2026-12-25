@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 
 import type { ArchitectureFlow } from "../../api/types";
 import { DetailPanel, reveal } from "./DetailPanel";
+import { FeatureList, Grids } from "./parts";
 
 /** A process as numbered steps, with the selected step explained beside them. */
 export function Flow({ flow }: { flow: ArchitectureFlow }) {
@@ -73,6 +74,8 @@ export function Flow({ flow }: { flow: ArchitectureFlow }) {
         )}
       </div>
 
+      <Grids grids={flow.grids} />
+
       <section className="panel-card">
         <h3>When something goes wrong</h3>
         <dl className="arch-safeguards">
@@ -84,6 +87,8 @@ export function Flow({ flow }: { flow: ArchitectureFlow }) {
           ))}
         </dl>
       </section>
+
+      <FeatureList title="Still missing" features={flow.features} />
     </>
   );
 }

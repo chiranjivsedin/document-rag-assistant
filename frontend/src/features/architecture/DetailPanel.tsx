@@ -18,18 +18,19 @@ export function reveal(panel: HTMLElement | null) {
   if (panel && panel.getBoundingClientRect().top > window.innerHeight * 0.7) panel.scrollIntoView?.({ block: "start" });
 }
 
-interface Props {
-  item: Explained;
+interface ShellProps {
+  name: string;
+  badge?: ReactNode;
+  files: string[];
   panelRef: RefObject<HTMLElement | null>;
-  lead?: ReactNode; // right under the first sentence
-  children?: ReactNode; // between what it produces and its files
+  children: ReactNode;
 }
 
-/** The explanation of the component or step that is selected. */
-export function DetailPanel({ item, panelRef, lead, children }: Props) {
+/** The panel beside a diagram: the selected item's name, its explanation, and where it is in the code. */
+export function DetailShell({ name, badge, files, panelRef, children }: ShellProps) {
   useEffect(() => {
     if (panelRef.current) panelRef.current.scrollTop = 0; // beside the diagram it scrolls by itself: start at its top
-  }, [item.id, panelRef]);
+  }, [name, panelRef]);
 
   return (
     <section
@@ -40,9 +41,35 @@ export function DetailPanel({ item, panelRef, lead, children }: Props) {
       ref={panelRef}
     >
       <div className="arch-detail-head">
-        <h3>{item.name}</h3>
-        <StatusBadge status={item.status} />
+        <h3>{name}</h3>
+        {badge}
       </div>
+      {children}
+      <div>
+        <h4>In the code</h4>
+        <ul className="arch-files">
+          {files.map((file) => (
+            <li key={file}>
+              <code>{file}</code>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+interface Props {
+  item: Explained;
+  panelRef: RefObject<HTMLElement | null>;
+  lead?: ReactNode; // right under the first sentence
+  children?: ReactNode; // between what it produces and its files
+}
+
+/** The explanation of the component or step that is selected. */
+export function DetailPanel({ item, panelRef, lead, children }: Props) {
+  return (
+    <DetailShell name={item.name} badge={<StatusBadge status={item.status} />} files={item.files} panelRef={panelRef}>
       <p>{item.what}</p>
       {lead}
       <div>
@@ -66,17 +93,7 @@ export function DetailPanel({ item, panelRef, lead, children }: Props) {
         <p>{item.produces}</p>
       </div>
       {children}
-      <div>
-        <h4>In the code</h4>
-        <ul className="arch-files">
-          {item.files.map((file) => (
-            <li key={file}>
-              <code>{file}</code>
-            </li>
-          ))}
-        </ul>
-      </div>
-    </section>
+    </DetailShell>
   );
 }
 

@@ -272,6 +272,19 @@ export interface ArchitectureComponent extends Explained {
   connections: { to: string; how: string }[]; // `to` is another component's id
 }
 
+export interface ArchitectureFeature {
+  name: string;
+  status: BuildStatus;
+  note: string;
+}
+
+/** A small table; the first cell of a row names it. */
+export interface ArchitectureGrid {
+  title: string;
+  columns: string[];
+  rows: string[][];
+}
+
 /** A section that explains a process step by step. */
 export interface ArchitectureFlow {
   id: string;
@@ -279,6 +292,26 @@ export interface ArchitectureFlow {
   intro: string;
   steps: (Explained & { example: string })[];
   safeguards: { problem: string; handling: string }[];
+  grids: ArchitectureGrid[];
+  features: ArchitectureFeature[]; // what is missing or limited
+}
+
+export interface ArchitectureTable {
+  name: string;
+  tagline: string;
+  what: string;
+  why: string;
+  columns: { name: string; note: string }[];
+  links: { to: string; kind: "foreign_key" | "same_value"; how: string }[]; // `to` is another table's name
+  written_by: string;
+  read_by: string;
+  files: string[];
+}
+
+export interface ArchitectureDatabase {
+  intro: string;
+  groups: { name: string; tables: ArchitectureTable[] }[]; // in a group, each table is linked to the next
+  notes: { title: string; lines: string[] }[];
 }
 
 export interface ArchitectureLayer {
@@ -287,11 +320,13 @@ export interface ArchitectureLayer {
 }
 
 export interface Architecture {
+  sections: { id: string; name: string }[]; // the menu: overview, a flow's id or database
   overview: {
     summary: string[];
     layers: ArchitectureLayer[]; // the diagram's rows, top to bottom
     outside: string[]; // what is sent to services outside our server
-    features: { name: string; status: BuildStatus; note: string }[];
+    features: ArchitectureFeature[];
   };
   flows: ArchitectureFlow[];
+  database: ArchitectureDatabase;
 }
