@@ -10,6 +10,7 @@ describe("describeError", () => {
     [502, "The model service failed: out of memory", "The model couldn't answer"],
     [404, "Not Found", "The API answered with status 404"],
     [409, "A document already exists at a/b/c.md.", "Not possible"],
+    [429, "You can ask 5 questions a minute. Try again in 20 seconds.", "Question not sent"],
     [413, "The file is larger than the 50 MB limit.", "File too large"],
   ])("status %i keeps the server's detail", (status, detail, title) => {
     expect(describeError(new ApiError(status, detail))).toEqual({ title, detail });

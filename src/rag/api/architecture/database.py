@@ -8,7 +8,7 @@ def _columns(**notes: str) -> list[TableColumn]:
 
 
 DATABASE = Database(
-    intro="Everything the app needs to remember is in one PostgreSQL database, in ten tables. The app creates them "
+    intro="Everything the app needs to remember is in one PostgreSQL database, in eleven tables. The app creates them "
           "itself when it first needs them. Some links are foreign keys, which PostgreSQL enforces. Others only "
           "share a value, which the app keeps in step.",
     groups=[
@@ -130,6 +130,16 @@ DATABASE = Database(
         ]),
         TableGroup(name="People", tables=[
             Table(
+                name="sessions", tagline="Who is signed in now",
+                what="One row for each browser that is signed in.",
+                why="Because it is kept on the server, an administrator can end someone's access at once.",
+                columns=_columns(token_hash="A one-way code made from the browser's token.",
+                                 user_id="Who it belongs to.", expires_at="When it stops working."),
+                links=[TableLink(to="users", kind="foreign_key", how="Each session belongs to one user.")],
+                written_by="Signing in and out.", read_by="Every request.",
+                files=["src/rag/auth/store.py", "src/rag/auth/sessions.py"],
+            ),
+            Table(
                 name="users", tagline="Who may sign in",
                 what="One row for each person, with their role.",
                 why="The app needs to know who is asking before it answers anything.",
@@ -145,14 +155,15 @@ DATABASE = Database(
                 files=["src/rag/auth/store.py", "src/rag/auth/manage.py"],
             ),
             Table(
-                name="sessions", tagline="Who is signed in now",
-                what="One row for each browser that is signed in.",
-                why="Because it is kept on the server, an administrator can end someone's access at once.",
-                columns=_columns(token_hash="A one-way code made from the browser's token.",
-                                 user_id="Who it belongs to.", expires_at="When it stops working."),
-                links=[TableLink(to="users", kind="foreign_key", how="Each session belongs to one user.")],
-                written_by="Signing in and out.", read_by="Every request.",
-                files=["src/rag/auth/store.py", "src/rag/auth/sessions.py"],
+                name="chat_usage", tagline="Questions asked per day",
+                what="How many questions each person asked on each day.",
+                why="It limits what one person can spend on Claude, and a restart doesn't reset it.",
+                columns=_columns(user_id="Who asked.", day="The day, from midnight to midnight in India.",
+                                 questions="How many questions reached Claude that day."),
+                links=[TableLink(to="users", kind="foreign_key", how="Each count belongs to one user.")],
+                written_by="Every question answered with Claude, except administrators' questions.",
+                read_by="The daily limit, before a question is answered.",
+                files=["src/rag/chat_limits.py"],
             ),
         ]),
     ],

@@ -77,6 +77,9 @@ class Settings:
     rewrite_model: str = ""
     # How many passages an answer is based on when the request doesn't say.
     passages_per_question: int = 3
+    # Chat limits per user, with LLM_PROVIDER=anthropic only (rag.chat_limits); 0 = no such limit.
+    chat_daily_limit: int = 50
+    chat_per_minute_limit: int = 5
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -123,6 +126,8 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         rewrite_model=((env.get("REWRITE_MODEL") or "").strip() or DEFAULT_REWRITE_MODELS.get(llm_provider)
                        or env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, "")),
         passages_per_question=_int(env, "PASSAGES_PER_QUESTION", DEFAULT_PASSAGES.get(llm_provider, 3)),
+        chat_daily_limit=_int(env, "CHAT_DAILY_LIMIT", 50),
+        chat_per_minute_limit=_int(env, "CHAT_PER_MINUTE_LIMIT", 5),
     )
     _validate(settings)
     return settings
@@ -207,5 +212,8 @@ def _validate(s: Settings) -> None:
         raise ValueError("SESSION_HOURS must be from 1 to 168 (a week)")
     if not 1 <= s.passages_per_question <= MAX_PASSAGES:
         raise ValueError(f"PASSAGES_PER_QUESTION must be from 1 to {MAX_PASSAGES}")
+    for name, limit in (("CHAT_DAILY_LIMIT", s.chat_daily_limit), ("CHAT_PER_MINUTE_LIMIT", s.chat_per_minute_limit)):
+        if limit < 0:
+            raise ValueError(f"{name} must be 0 (no limit) or more")
     if s.max_upload_mb <= 0:
         raise ValueError("MAX_UPLOAD_MB must be greater than 0")

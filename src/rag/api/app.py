@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from langchain_core.documents import Document
 
 from rag.api.architecture import architecture_routes
-from rag.api.auth import RequireSignIn, auth_routes, current_user, require_role
+from rag.api.auth import SIGN_IN_REQUIRED, RequireSignIn, auth_routes, current_user, require_role
 from rag.api.comparison import comparison_routes
 from rag.api.documents import UploadSizeLimit, document_routes
 from rag.api.errors import backend_failure
@@ -46,6 +46,7 @@ from rag.api.schemas import (
 from rag.auth.manage import UserAdmin
 from rag.auth.sessions import Authenticator
 from rag.auth.store import UserStore
+from rag.chat_limits import ChatLimitReached, ChatLimits, ChatUsageStore, DailyCounts
 from rag.comparison.answer import Coverage
 from rag.comparison.followup import keeps_versions
 from rag.comparison.model import extraction_fingerprint
@@ -89,9 +90,10 @@ INGEST_FAILED = "Ingestion failed unexpectedly; see the server log."
 
 def create_app(settings: Settings | None = None, services: Services | None = None,
                library: DocumentLibrary | None = None, tags: TagRepository | None = None,
-               change_store: ChangeStore | None = None, auth: Authenticator | None = None) -> FastAPI:
-    """Build the app. `services`, `library`, `tags`, `change_store` and `auth` can be passed in prebuilt (tests);
-    otherwise they are built on first use."""
+               change_store: ChangeStore | None = None, auth: Authenticator | None = None,
+               chat_usage: DailyCounts | None = None) -> FastAPI:
+    """Build the app. `services`, `library`, `tags`, `change_store`, `auth` and `chat_usage` can be passed in
+    prebuilt (tests); otherwise they are built on first use."""
     settings = settings or get_settings()
     # require_role runs before every API route: users with the role "user" may use only rag.api.auth.USER_ROUTES.
     app = FastAPI(title="Docs Assistant API", version="0.1.0", dependencies=[Depends(require_role)])
@@ -111,7 +113,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
 
     # Built on the first request that needs them, not at startup, so the API (and /health) still
     # starts while Docker or Ollama is down. A failed build isn't cached; the next request retries.
-    built = {"services": services, "library": library, "tags": tags, "change_store": change_store, "auth": auth}
+    built = {"services": services, "library": library, "tags": tags, "change_store": change_store, "auth": auth,
+             "chat_usage": chat_usage}
     build_lock = threading.Lock()
 
     def get_services() -> Services:
@@ -144,6 +147,15 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 built["change_store"] = build_change_store(settings)
             return built["change_store"]
 
+    def get_chat_usage() -> DailyCounts:
+        with build_lock:
+            if built["chat_usage"] is None:
+                built["chat_usage"] = build_chat_usage(settings)
+            return built["chat_usage"]
+
+    # Only Claude costs money per question.
+    limits = (ChatLimits(settings.chat_daily_limit, settings.chat_per_minute_limit, get_chat_usage)
+              if settings.llm_provider == "anthropic" else None)
     jobs = IngestJobs()
     prepare_jobs = PrepareJobs()
     question_log = QuestionLog(Path(settings.question_log)) if settings.question_log else None
@@ -176,13 +188,45 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     @app.post(
         "/chat",
         response_model=ChatResponse,
-        responses={502: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+        responses={429: {"model": ErrorResponse}, 502: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
     )
-    def chat(request: ChatRequest) -> ChatResponse:
+    def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
         """Answer a question from the indexed documents, optionally limited to a product, version, document type
         and extra tags. A question comparing two versions ("what changed between 16.2 and 24.4?") is answered from
         the release notes' extracted changes instead, honouring only the product filter; without one, the product
-        named in the question counts, and the reply asks for the product when it isn't clear."""
+        named in the question counts, and the reply asks for the product when it isn't clear.
+
+        With Claude, each user's questions are limited (rag.chat_limits): 429 with Retry-After when a limit is
+        reached."""
+        if limits is None:
+            return answer_question(request)
+        user = current_user(http_request)
+        if user is None:  # not reachable through RequireSignIn; kept so that no question goes uncounted
+            raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
+        try:
+            with limits.question(user):
+                return answer_question(request)
+        except ChatLimitReached as reached:
+            if question_log is not None:
+                question_log.write(log_entry(
+                    question=request.question, product=request.product, version=request.version,
+                    doc_type=request.doc_type, tags=request.tags,
+                    k=settings.passages_per_question if request.k is None else request.k,
+                    model=settings.llm_model, outcome="limited", status=429, elapsed_ms=0, error=str(reached),
+                    history_turns=len(request.history or [])))
+            raise HTTPException(status_code=429, detail=str(reached),
+                                headers={"Retry-After": str(reached.retry_after)}) from None
+        except HTTPException:
+            raise
+        except Exception as error:  # answer_question() reports its own failures: this is the daily count's database
+            failure = backend_failure(error)
+            if failure is None:
+                raise
+            logger.warning("Couldn't check the chat limits", exc_info=error)
+            raise HTTPException(status_code=failure[0], detail=failure[1]) from None
+
+    def answer_question(request: ChatRequest) -> ChatResponse:
+        """What /chat does once the question may be asked."""
         started = time.monotonic()
         comparison: dict | None = None  # for the log: the range, then also what the comparison covered
         scope = SearchScope()  # the products an ordinary question is searched in
@@ -465,6 +509,16 @@ def build_auth(settings: Settings) -> Authenticator:
     users = UserStore(settings.database_url)
     users.create_tables()
     return Authenticator(users, session_hours=settings.session_hours)
+
+
+def build_chat_usage(settings: Settings) -> ChatUsageStore:
+    """The daily question counts, their table created on first use. The users table exists by then: a question needs
+    a signed-in user (build_auth)."""
+    if not settings.database_url:
+        raise ValueError("DATABASE_URL is required for the chat limits")
+    usage = ChatUsageStore(settings.database_url)
+    usage.create_tables()
+    return usage
 
 
 def failure_message(error: Exception) -> str:
