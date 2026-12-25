@@ -6,8 +6,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from rag.config import MAX_PASSAGES
 from rag.generation.conversation import MAX_TURNS
-from rag.retrieval.search import DEFAULT_K
 
 # Optional filter: surrounding spaces trimmed; an empty value means "no filter", as in retrieve().
 Filter = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
@@ -24,6 +24,7 @@ class HealthResponse(BaseModel):
     # The rest only for a signed-in user (left out of the response otherwise).
     llm_model: str | None = None
     embedding_model: str | None = None
+    passages_per_question: int | None = None  # used for a question that doesn't say
     problems: list[str] | None = None  # one plain-English line per problem; empty when status is "ok"
 
 
@@ -51,7 +52,8 @@ class ChatRequest(BaseModel):
         default=None, max_length=20,
         description="Extra tags: category key -> codes. Only documents having, for every category given, one of its "
                     "codes are searched; an empty list means no filter for that category")
-    k: int = Field(default=DEFAULT_K, ge=1, le=20, description="Number of passages to retrieve")
+    k: int | None = Field(default=None, ge=1, le=MAX_PASSAGES,
+                          description="Number of passages to retrieve; left out, the server's PASSAGES_PER_QUESTION")
     history: list[HistoryTurn] | None = Field(
         default=None, max_length=MAX_TURNS,
         description="The conversation's most recent earlier turns, oldest first, used only to understand what a "

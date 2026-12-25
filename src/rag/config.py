@@ -17,6 +17,10 @@ DEFAULT_LLM_MODELS = {"ollama": "gemma3:4b", "anthropic": "claude-opus-5-5"}
 # The model that rewrites a follow-up question into a complete one: a small task, so with Claude the small model;
 # with Ollama the answering model (no second model to pull and keep loaded).
 DEFAULT_REWRITE_MODELS = {"anthropic": "claude-haiku-5-5"}
+# Passages per question. More of them hold the answer more often (28 questions, bge-small, 2026-12-25: 21 with 3,
+# 27 with 8); a local model takes minutes longer to read them.
+DEFAULT_PASSAGES = {"ollama": 3, "anthropic": 8}
+MAX_PASSAGES = 20
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,8 @@ class Settings:
     # into a complete one by rewrite_model (same provider as LLM_PROVIDER). Off = every question is searched as asked.
     follow_ups: bool = True
     rewrite_model: str = ""
+    # How many passages an answer is based on when the request doesn't say.
+    passages_per_question: int = 3
 
 
 def get_settings(env: Mapping[str, str] | None = None) -> Settings:
@@ -116,6 +122,7 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         follow_ups=_bool(env, "FOLLOW_UPS", True),
         rewrite_model=((env.get("REWRITE_MODEL") or "").strip() or DEFAULT_REWRITE_MODELS.get(llm_provider)
                        or env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, "")),
+        passages_per_question=_int(env, "PASSAGES_PER_QUESTION", DEFAULT_PASSAGES.get(llm_provider, 3)),
     )
     _validate(settings)
     return settings
@@ -198,5 +205,7 @@ def _validate(s: Settings) -> None:
         raise ValueError("EMBEDDING_THREADS must be 0 (all CPU threads) or more")
     if not 1 <= s.session_hours <= 168:
         raise ValueError("SESSION_HOURS must be from 1 to 168 (a week)")
+    if not 1 <= s.passages_per_question <= MAX_PASSAGES:
+        raise ValueError(f"PASSAGES_PER_QUESTION must be from 1 to {MAX_PASSAGES}")
     if s.max_upload_mb <= 0:
         raise ValueError("MAX_UPLOAD_MB must be greater than 0")

@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { postChat } from "../../api/client";
 import {
   BUILTIN_KEYS,
-  DEFAULT_TOP_K,
   MAX_HISTORY_ANSWER,
   MAX_HISTORY_TURNS,
   type ChatRequest,
@@ -85,6 +84,7 @@ export interface HistoryItem {
 
 interface Props {
   onHistoryChange?: (items: HistoryItem[]) => void;
+  defaultPassages?: number; // how many the server uses unless the settings say otherwise (from /health)
   showTechnical?: boolean; // administrators: the gear (passages per answer), "top 3", "distance" and the model's name
   unavailable?: boolean; // the last health check failed: questions can be written but not sent
   checking?: boolean; // a health check is running
@@ -111,6 +111,7 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
 
 /** Ask questions through POST /chat. History lives in memory for this browser session only. */
 export function ChatPage({
+  defaultPassages,
   showTechnical = true,
   onHistoryChange,
   unavailable = false,
@@ -121,7 +122,7 @@ export function ChatPage({
   const [question, setQuestion] = useState("");
   const [filters, setFilters] = useState<FilterSelection>({}); // category key -> chosen codes; kept for the session
   const tags = useTags();
-  const [k, setK] = useState(String(DEFAULT_TOP_K));
+  const [k, setK] = useState<string | null>(null); // passages typed in the settings; null = the server's default
   const [formError, setFormError] = useState<string | null>(null);
   const [turns, setTurns] = useState<Turn[]>([]); // oldest first, like a conversation
   const controller = useRef<AbortController | null>(null);
@@ -178,17 +179,18 @@ export function ChatPage({
     event?.preventDefault();
     if (waiting || unavailable) return; // Enter gets here too; what was typed stays
     const text = question.trim();
-    const topK = Number(k);
+    const topK = k === null ? null : Number(k);
     if (!text) {
       setFormError("Type a question first.");
       return;
     }
-    if (!Number.isInteger(topK) || topK < 1 || topK > 20) {
+    if (topK !== null && (!Number.isInteger(topK) || topK < 1 || topK > 20)) {
       setFormError("Top-k must be a whole number from 1 to 20.");
       return;
     }
     setFormError(null);
-    const request: ChatRequest = { question: text, k: topK };
+    const request: ChatRequest = { question: text };
+    if (topK !== null) request.k = topK;
     // The built-in categories take one value each; extra categories go in `tags` (any of a category's codes).
     const [product] = filters.product ?? [];
     const [version] = filters.version ?? [];
@@ -263,7 +265,7 @@ export function ChatPage({
                   <input
                     aria-label="Top-k"
                     type="number"
-                    value={k}
+                    value={k ?? defaultPassages ?? ""}
                     onChange={(e) => setK(e.target.value)}
                     min={1}
                     max={20}
@@ -353,6 +355,7 @@ export function ChatPage({
             onRetry={(request) => void send(request)}
             canRetry={!waiting && !unavailable}
             showTechnical={showTechnical}
+            defaultPassages={defaultPassages}
           />
         ))}
       </div>

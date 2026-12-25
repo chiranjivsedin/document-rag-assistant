@@ -238,3 +238,12 @@ def test_follow_ups_can_be_turned_off():
 def test_the_rewrite_model_must_be_a_claude_model_with_claude():
     with pytest.raises(ValueError, match="REWRITE_MODEL"):
         get_settings({"LLM_PROVIDER": "anthropic", "REWRITE_MODEL": "gemma3:4b"})
+
+
+def test_passages_per_question_follow_the_answering_model():
+    assert get_settings({}).passages_per_question == 3
+    assert get_settings({"LLM_PROVIDER": "anthropic", "PASSAGES_PER_QUESTION": ""}).passages_per_question == 8
+    assert get_settings({"LLM_PROVIDER": "anthropic", "PASSAGES_PER_QUESTION": "5"}).passages_per_question == 5
+    for wrong in ("0", "21"):
+        with pytest.raises(ValueError, match="PASSAGES_PER_QUESTION must be from 1 to 20"):
+            get_settings({"PASSAGES_PER_QUESTION": wrong})

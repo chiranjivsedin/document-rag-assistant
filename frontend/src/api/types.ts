@@ -5,6 +5,7 @@ export interface HealthResponse {
   // Given only to a signed-in user; signed out, /health says only ok or unavailable.
   llm_model?: string;
   embedding_model?: string;
+  passages_per_question?: number; // how many a question gets when it doesn't say (depends on the answering model)
   problems: string[]; // one plain-English line per problem; empty when status is "ok" (getHealth fills it in)
 }
 
@@ -62,16 +63,13 @@ export interface IngestJob {
   error: string | null; // set when status is "failed"
 }
 
-/** Passages per question when the user doesn't choose: the server's default (DEFAULT_K in retrieval/search.py). */
-export const DEFAULT_TOP_K = 3;
-
 export interface ChatRequest {
   question: string; // 1–2000 characters after trimming
   product?: string; // optional filters (codes from the master lists); leave out for "no filter"
   version?: string;
   doc_type?: string;
   tags?: Record<string, string[]>; // extra category key -> codes: every category must match, any of its codes
-  k?: number; // passages to retrieve, 1–20 (server default DEFAULT_TOP_K)
+  k?: number; // passages to retrieve, 1–20; left out, the server's passages_per_question
   history?: HistoryTurn[]; // the open chat's last answered turns, oldest first (MAX_HISTORY_TURNS at most)
 }
 

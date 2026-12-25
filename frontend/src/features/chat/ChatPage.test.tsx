@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -144,7 +144,7 @@ function previewTags() {
 describe("ChatPage: asking", () => {
   it("sends the question with the chosen filters and k, and shows the answer with model and time", async () => {
     const { fetch, requests } = answer(ANSWERED);
-    render(<ChatPage />, { wrapper });
+    render(<ChatPage defaultPassages={3} />, { wrapper });
     await ask("  What is deprecated?  ", { product: "Acme DMS", version: "1.0", k: "3" });
 
     expect(await screen.findByText(/See also/)).toBeTruthy();
@@ -157,11 +157,30 @@ describe("ChatPage: asking", () => {
 
   it("leaves out filters left at Any", async () => {
     const { requests } = answer(ANSWERED);
-    render(<ChatPage />, { wrapper });
+    render(<ChatPage defaultPassages={3} />, { wrapper });
     await ask("Q?");
     await screen.findByText(/See also/);
-    expect(requests).toEqual([{ question: "Q?", k: 3 }]);
+    expect(requests).toEqual([{ question: "Q?" }]);
     expect(scopeChips()).toEqual(["all documents", "top 3"]);
+  });
+
+  it("shows the server's number of passages and sends another only when it is typed", async () => {
+    const { requests } = answer(ANSWERED);
+    render(<ChatPage defaultPassages={8} />, { wrapper });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Answer settings" }));
+    expect((screen.getByLabelText("Top-k") as HTMLInputElement).value).toBe("8");
+    await user.keyboard("{Escape}");
+    await ask("Q?");
+    await screen.findByText(/See also/);
+    expect(scopeChips()).toEqual(["all documents", "top 8"]);
+    cleanup();
+
+    render(<ChatPage defaultPassages={8} />, { wrapper });
+    await ask("Q?", { k: "5" });
+    await screen.findByText(/See also/);
+    expect(scopeChips()).toEqual(["all documents", "top 5"]);
+    expect(requests).toEqual([{ question: "Q?" }, { question: "Q?", k: 5 }]);
   });
 
   it("shows the number of passages, their distances and the model to administrators only", async () => {
@@ -240,7 +259,7 @@ describe("ChatPage: asking", () => {
       await user.click(screen.getByRole("button", { name: /Compare releases/ }));
       await user.click(screen.getByRole("button", { name: "Ask" }));
       expect(requests).toEqual([
-        { question: "What changed in Content Management, 9.9 to 16.2?", product: "content-management", k: 3 },
+        { question: "What changed in Content Management, 9.9 to 16.2?", product: "content-management" },
       ]);
     });
 
@@ -609,7 +628,7 @@ describe("ChatPage: filters from the master lists", () => {
     await user.click(screen.getByRole("button", { name: "Clear" }));
     await ask("Q?");
     await screen.findByText(/See also/);
-    expect(requests).toEqual([{ question: "Q?", k: 3 }]);
+    expect(requests).toEqual([{ question: "Q?" }]);
   });
 
   it("renders a plain one-paragraph answer unchanged", async () => {

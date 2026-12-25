@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import { DEFAULT_TOP_K, type ChatRequest, type ChatResponse, type ProductScope, type TagCategory } from "../../api/types";
+import { type ChatRequest, type ChatResponse, type ProductScope, type TagCategory } from "../../api/types";
 import { ElapsedTimer } from "../../components/ElapsedTimer";
 import { ErrorMessage, type ErrorText } from "../../components/ErrorMessage";
 import { CheckIcon, CopyIcon, InfoIcon, RetryIcon, SparkIcon } from "../../components/Icons";
@@ -25,13 +25,14 @@ interface Props {
   onCancel: () => void;
   onRetry: (request: ChatRequest) => void;
   canRetry: boolean;
+  defaultPassages?: number; // the server's number of passages, used when the question set none
   showTechnical?: boolean; // the number of passages, their distances and the model's name (administrators)
 }
 
 /** The search scope a question was asked with, as chips, with the master lists' labels. A version comparison uses
  * only the product filter and reads the prepared release-note changes, so it shows just those. */
 function scopeChips(
-  request: ChatRequest, categories: TagCategory[], comparison: boolean, showTechnical: boolean, named: string[],
+  request: ChatRequest, categories: TagCategory[], comparison: boolean, passages: number | undefined, named: string[],
   namedVersion?: string | null,
 ): string[] {
   const label = (key: string, code: string) => labelFor(categories, key, code);
@@ -51,8 +52,7 @@ function scopeChips(
     ),
   ];
   const filters = chips.filter((chip): chip is string => Boolean(chip));
-  const passages = showTechnical ? [`top ${request.k ?? DEFAULT_TOP_K}`] : [];
-  return [...(filters.length ? filters : ["all documents"]), ...passages];
+  return [...(filters.length ? filters : ["all documents"]), ...(passages ? [`top ${passages}`] : [])];
 }
 
 function joinNames(names: string[]): string {
@@ -64,7 +64,8 @@ export function turnElementId(id: number): string {
 }
 
 /** One question and what came back for it: waiting, an answer with sources, an error, or cancelled. */
-export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, showTechnical = true }: Props) {
+export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, defaultPassages, showTechnical = true }: Props) {
+  const passages = showTechnical ? (turn.request.k ?? defaultPassages) : undefined;
   const comparison = turn.status === "answered" && Boolean(turn.response.comparison);
   const named = turn.status === "answered" ? (turn.response.product_scope?.products ?? []).map((p) => p.label) : [];
   const namedVersion = turn.status === "answered" ? turn.response.question_version : null;
@@ -83,7 +84,7 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, s
         <h2 className="turn-question">{turn.request.question}</h2>
         {!askedBack && (
           <ul className="scope" aria-label="Search scope">
-            {scopeChips(turn.request, categories, comparison, showTechnical, named, namedVersion).map((chip) => (
+            {scopeChips(turn.request, categories, comparison, passages, named, namedVersion).map((chip) => (
               <li key={chip} className="tag">
                 {chip}
               </li>

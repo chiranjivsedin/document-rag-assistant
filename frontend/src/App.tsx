@@ -165,6 +165,7 @@ function AppShell({ user }: { user: CurrentUser }) {
   };
 
   const tab = tabs.find((t) => t.id === current) ?? tabs[0];
+  const known = "health" in health.state ? health.state.health : null;
   const model = health.state.kind === "ok" ? (health.state.health.llm_model ?? null) : null;
 
   const closePasswordDialog = () => {
@@ -179,6 +180,7 @@ function AppShell({ user }: { user: CurrentUser }) {
       <ChatPage
         key={chatSession}
         showTechnical={isAdmin}
+        defaultPassages={known?.passages_per_question}
         unavailable={health.state.kind === "unavailable" || health.state.kind === "error"}
         checking={health.checking}
         onHistoryChange={setHistory}

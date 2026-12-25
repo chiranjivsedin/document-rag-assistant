@@ -107,7 +107,8 @@ def test_health_ok(client, checks):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json() == {
-        "status": "ok", "llm_model": "gemma3:4b", "embedding_model": "nomic-embed-text", "problems": [],
+        "status": "ok", "llm_model": "gemma3:4b", "embedding_model": "nomic-embed-text",
+        "passages_per_question": 3, "problems": [],
     }
     assert checks.calls == [(SETTINGS, True)]  # both models are checked, as for ask.py
 
@@ -186,7 +187,7 @@ def test_chat_returns_answer_and_numbered_sources(checks):
         {"number": 2, "source": "acme/1.0/release-notes/notes.md", "product": "acme", "version": "1.0",
          "doc_type": "release-notes", "page": None, "distance": 0.4, "excerpt": "Use Acme Web instead."},
     ]
-    # no k sent: DEFAULT_K (3) passages; no version, so 4 candidates each, to drop cross-version duplicates
+    # no k sent: 3 passages with Ollama; no version, so 4 candidates each, to drop cross-version duplicates
     assert store.searches == [{"query": "What is deprecated?", "k": 12, "filter": None}]
     assert checks.calls == [(SETTINGS, True)]
 
@@ -1502,3 +1503,15 @@ def test_chat_reply_with_a_product_and_version_needs_no_model(checks, two_produc
     assert store.searches[0]["query"] == body["standalone_question"] == searched
     assert filters_of(store) == [{"version": version, "product": "documentum"}]
     assert body["question_version"] == version and body["comparison"] is None
+
+
+@pytest.mark.parametrize("sent, used", [({}, 8), ({"k": 3}, 3)])
+def test_chat_uses_the_servers_number_of_passages_unless_the_request_says(checks, tmp_path, sent, used):
+    log = tmp_path / "questions.jsonl"
+    settings, store = dataclasses.replace(SETTINGS, passages_per_question=8, question_log=str(log)), FakeStore([])
+    services = Services(settings=settings, store=store, chat_model=FakeListChatModel(responses=["Yes [1]."]))
+    client = TestClient(api.create_app(settings, services=services))
+    assert client.get("/health").json()["passages_per_question"] == 8
+    client.post("/chat", json={"question": "Q?", "version": "1.0", **sent})  # with a version: exactly k candidates
+    assert store.searches[0]["k"] == used
+    assert json.loads(log.read_text(encoding="utf-8"))["k"] == used

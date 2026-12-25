@@ -168,6 +168,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             status=status,
             llm_model=settings.llm_model,
             embedding_model=settings.embedding_model,
+            passages_per_question=settings.passages_per_question,
             problems=problems,
         )
 
@@ -196,7 +197,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             if question_log is not None:
                 question_log.write(log_entry(
                     question=request.question, product=request.product, version=request.version,
-                    doc_type=request.doc_type, tags=request.tags, k=request.k,
+                    doc_type=request.doc_type, tags=request.tags,
+                    k=settings.passages_per_question if request.k is None else request.k,
                     model=settings.llm_model, outcome=outcome, status=status, elapsed_ms=elapsed,
                     answer=answer, passages=passages or [], error=error, comparison=comparison,
                     searched_products=list(scope.codes),

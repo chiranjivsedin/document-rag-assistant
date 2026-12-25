@@ -155,7 +155,8 @@ def test_health_signed_out_reports_unavailable_without_details(users, clock, mon
 def test_health_signed_in_gives_the_details(client, checks):
     sign_in(client)
     assert client.get("/health").json() == {
-        "status": "ok", "llm_model": SETTINGS.llm_model, "embedding_model": SETTINGS.embedding_model, "problems": [],
+        "status": "ok", "llm_model": SETTINGS.llm_model, "embedding_model": SETTINGS.embedding_model,
+        "passages_per_question": 3, "problems": [],
     }
 
 

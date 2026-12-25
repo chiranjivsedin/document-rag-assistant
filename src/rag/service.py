@@ -40,7 +40,7 @@ from rag.providers import (
     get_vector_store,
     open_passages,
 )
-from rag.retrieval.search import DEFAULT_K, Hybrid, KeywordSearch, Preference, retrieve
+from rag.retrieval.search import Hybrid, KeywordSearch, Preference, retrieve
 
 
 class TagLists(Protocol):
@@ -117,7 +117,7 @@ def run_ingest(services: Services, documents_dir: Path) -> IngestReport:
 def ask(
     services: Services,
     question: str,
-    k: int = DEFAULT_K,
+    k: int | None = None,
     version: str | None = None,
     product: str | Sequence[str] | None = None,
     doc_type: str | None = None,
@@ -141,14 +141,14 @@ def ask(
 def find_passages(
     services: Services,
     question: str,
-    k: int = DEFAULT_K,
+    k: int | None = None,
     version: str | None = None,
     product: str | Sequence[str] | None = None,
     doc_type: str | None = None,
     sources: Set[str] | None = None,
 ) -> list[Document]:
-    """The k passages to answer from, best first: vector search, merged with keyword search when HYBRID_SEARCH is
-    on, then the configured document-type preference. `sources` limits the search to those files."""
+    """The k passages to answer from (None = PASSAGES_PER_QUESTION), best first: vector search, merged with
+    keyword search when HYBRID_SEARCH is on, then the configured document-type preference. `sources` limits the search to those files."""
     settings = services.settings
     prefer = None
     if settings.preferred_doc_type and settings.preferred_doc_type_slots > 0:
@@ -157,6 +157,7 @@ def find_passages(
     hybrid = None
     if settings.hybrid_search and services.keyword_search is not None:
         hybrid = Hybrid(services.keyword_search, settings.hybrid_rrf_k)
+    k = settings.passages_per_question if k is None else k
     return retrieve(services.store, question, k=k, version=version, product=product, prefer=prefer, hybrid=hybrid,
                     doc_type=doc_type, sources=sources, dedupe_versions=settings.dedupe_versions)
 

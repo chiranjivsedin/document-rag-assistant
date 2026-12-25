@@ -290,7 +290,7 @@ describe("App: roles", () => {
     expect(screen.queryByTitle("Chat model answering your questions")).toBeNull();
     await askQuestion(userEvent.setup(), "Q?");
     const [, init] = vi.mocked(globalThis.fetch).mock.calls.find(([url]) => url === "/chat")!;
-    expect(JSON.parse(String(init?.body))).toEqual({ question: "Q?", k: 3 });
+    expect(JSON.parse(String(init?.body))).toEqual({ question: "Q?" });
   });
 
   it("an ordinary user who opens an administrator tab by its address gets Chat", async () => {
