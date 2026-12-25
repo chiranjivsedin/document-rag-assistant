@@ -22,6 +22,7 @@ import { SignInPage } from "./features/auth/SignInPage";
 import { AuthProvider, useAuth } from "./features/auth/useAuth";
 import { ChatPage, type HistoryItem } from "./features/chat/ChatPage";
 import { turnElementId } from "./features/chat/ChatTurn";
+import { clearChat } from "./features/chat/savedChat";
 import { IngestPage } from "./features/ingest/IngestPage";
 import { DocumentsPage } from "./features/library/DocumentsPage";
 import { TagsPage } from "./features/tags/TagsPage";
@@ -156,6 +157,7 @@ function AppShell({ user }: { user: CurrentUser }) {
   }, [menuOpen]);
 
   const newChat = () => {
+    clearChat(); // or the new chat page would open with the old chat
     setChatSession((n) => n + 1);
     setHistory([]);
     setMenuOpen(false);
@@ -183,6 +185,7 @@ function AppShell({ user }: { user: CurrentUser }) {
     chat: (
       <ChatPage
         key={chatSession}
+        username={user.username}
         showTechnical={isAdmin}
         defaultPassages={known?.passages_per_question}
         unavailable={health.state.kind === "unavailable" || health.state.kind === "error"}

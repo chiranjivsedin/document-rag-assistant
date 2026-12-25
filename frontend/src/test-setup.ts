@@ -6,4 +6,5 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   window.location.hash = "";
+  sessionStorage.clear(); // the saved chat
 });
