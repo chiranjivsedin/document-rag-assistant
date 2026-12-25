@@ -50,7 +50,7 @@ from rag.comparison.followup import keeps_versions
 from rag.comparison.model import extraction_fingerprint
 from rag.comparison.product import ProductChoice
 from rag.comparison.question import (
-    ComparisonQuery, asks_how_to_upgrade, looks_like_comparison, parse_comparison,
+    ComparisonQuery, is_about_upgrading, looks_like_comparison, parse_comparison,
 )
 from rag.comparison.store import ChangeStore
 from rag.config import Settings, get_settings
@@ -223,7 +223,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 if looks_like_comparison(question):
                     fits = keeps_versions(question, rewrite.question, known_versions(get_tags()))
                 else:  # upgrade instructions must not come back as a comparison
-                    fits = not (asks_how_to_upgrade(question) and looks_like_comparison(rewrite.question))
+                    fits = not (is_about_upgrading(question) and looks_like_comparison(rewrite.question))
                 if rewrite.rewritten and fits:
                     question = rewritten = rewrite.question
             # Only a question shaped like a comparison needs the master Version list.

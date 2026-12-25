@@ -1412,6 +1412,17 @@ def test_chat_searches_upgrade_instructions_in_the_target_version(checks, two_pr
     assert body["comparison"] is None and body["model_used"] is True
 
 
+@pytest.mark.parametrize("question", [
+    "Which Java version is required when upgrading Content Management from 23.4 to 24.4?",
+    "Is a direct upgrade of Content Management from 23.4 to 24.4 supported?",
+    "Which services must be stopped when upgrading Content Management from 23.4 to 24.4?",
+])
+def test_chat_searches_the_guides_for_any_question_about_an_upgrade(checks, two_products, question):
+    body, store = ask_about(two_products, question)
+    assert body["comparison"] is None and store.searches[0]["query"] == question
+    assert filters_of(store) == [{"version": "24.4", "product": CM}]
+
+
 def test_chat_upgrade_follow_up_is_not_rewritten_into_a_comparison(checks, two_products):
     question = "How do I upgrade from 23.4 to 24.4?"
     body, store = ask_about(two_products, question, rewriter("What changed between 23.4 and 24.4?"),

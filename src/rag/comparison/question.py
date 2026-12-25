@@ -2,8 +2,8 @@
 
 Pure text rules, no I/O. Only recognised phrase shapes count, and only their two endpoint versions are checked
 against the master Version list; other numbers in the question are ignored. Anything else (one version, an unknown
-endpoint, the same version twice, a bare "X to Y" or "since X" without a change cue, or how to upgrade from X to Y) is
-not a comparison and goes to normal Chat."""
+endpoint, the same version twice, a bare "X to Y" or "since X" without a change cue, or anything about upgrading
+from X to Y except what changed) is not a comparison and goes to normal Chat."""
 
 import re
 from dataclasses import dataclass
@@ -29,12 +29,12 @@ _BARE = re.compile(rf"{_T}\s*(?:to|-|\u2013|->|\u2192)\s*{_T}", _I)
 _SINCE = re.compile(rf"\b(?:since|after)\s+{_T}", _I)
 _CUE = re.compile(r"\b(new|chang\w*|differ\w*|difference|removed|removals?|deprecat\w*|discontinued|dropped|added|"
                   r"introduced|upgrad\w*)\b|what['\u2019]?s new", _I)
-# How to upgrade or migrate: answered by the guides, not by a list of what changed.
+# Upgrading or migrating: answered by the guides, unless the question asks what changed.
 _UPGRADE = re.compile(r"\b(?:upgrad|migrat)\w*", _I)
 _HOW_TO = re.compile(r"\bhow\s+(?:do|can|could|should|would|to)\b|\b(?:can|could|should|must|may)\s+(?:i|we|you)\b|"
                      r"\bdo\s+(?:i|we|you)\s+(?:need|have)\b|\bis\s+it\s+possible\b|"
                      r"\b(?:steps?|procedures?|process|instructions?|guides?|paths?|prerequisites?|requirements?)\b", _I)
-_CHANGES = re.compile(r"\bnew\s+(?:features?|functionality|capabilities|in)\b|\bwhat(?:['\u2019]?s|\s+is)\s+new\b|"
+_CHANGES = re.compile(r"\bno\s+longer\b|\b(?:what|which|anything|everything)\s+new\b|\bnew\s+(?:features?|functionality|capabilities|in)\b|\bwhat(?:['\u2019]?s|\s+is)\s+new\b|"
                       r"\b(?:chang\w*|differ\w*|removed|removals?|deprecat\w*|discontinued|dropped|added|"
                       r"introduced|compar\w*)\b", _I)
 _REMOVED = re.compile(r"\b(removed|removals?|discontinued|dropped|no longer supported)\b", _I)
@@ -74,9 +74,14 @@ def is_upgrade(question: str) -> bool:
     return bool(_UPGRADE.search(question))
 
 
+def is_about_upgrading(question: str) -> bool:
+    """Whether it is about an upgrade or migration itself (steps, requirements, support...), not about what changed."""
+    return is_upgrade(question) and not _CHANGES.search(question)
+
+
 def asks_how_to_upgrade(question: str) -> bool:
-    """Whether it asks for upgrade or migration instructions rather than for what changed."""
-    return is_upgrade(question) and bool(_HOW_TO.search(question)) and not _CHANGES.search(question)
+    """Whether it asks for upgrade or migration instructions."""
+    return is_about_upgrading(question) and bool(_HOW_TO.search(question))
 
 
 def _find_pair(question: str):
@@ -93,13 +98,13 @@ def _find_pair(question: str):
 def looks_like_comparison(question: str) -> bool:
     """Whether the question has a comparison's shape, before its versions are checked: a cheap test, so ordinary
     questions never need the master Version list. False means parse_comparison() would return None."""
-    if asks_how_to_upgrade(question):
+    if is_about_upgrading(question):
         return False
     return bool(_find_pair(question) or (_SINCE.search(question) and _CUE.search(question)))
 
 
 def parse_comparison(question: str, versions: list[str]) -> ComparisonQuery | None:
-    if not versions or asks_how_to_upgrade(question):
+    if not versions or is_about_upgrading(question):
         return None
     known = set(versions)
     pair = _find_pair(question)

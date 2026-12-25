@@ -10,7 +10,6 @@ VERSIONS = ["16.0", "16.2", "16.4", "20.2", "23.1", "24.4", "25.1", "26.4"]
     "what changed from 16.2 to 24.4?",
     "24.4 vs 16.2",
     "24.4 versus 16.2",
-    "upgrade from 16.2 to 24.4",
     "how do 16.2 and 24.4 differ",
     "what changed between 16.2 and 24.4.",
     "what changed from 16.2 to 24.4.",
@@ -94,6 +93,11 @@ def test_not_a_comparison(question):
     "What is the upgrade path from 16.2 to 24.4?",
     "How to upgrade 16.2 to 24.4",
     "How do I upgrade to a new server from 16.2 to 24.4?",
+    "upgrade from 16.2 to 24.4",
+    "Which Java version is required when upgrading Content Management from 23.4 to 24.4?",
+    "Is a direct upgrade of Content Management from 23.4 to 24.4 supported?",
+    "Which services must be stopped when upgrading Content Management from 23.4 to 24.4?",
+    "How long does the migration from 16.2 to 24.4 take?",
 ])
 def test_upgrade_instructions_are_not_a_comparison(question):
     assert parse_comparison(question, VERSIONS) is None
@@ -103,6 +107,8 @@ def test_upgrade_instructions_are_not_a_comparison(question):
 @pytest.mark.parametrize("question", [
     "What changed from 16.2 to 24.4?",
     "What changes should I expect when I upgrade from 16.2 to 24.4?",
+    "What is no longer supported after upgrading from 16.2 to 24.4?",
+    "What new security features do we get when upgrading from 16.2 to 24.4?",
     "How do I find out what's new when I upgrade from 16.2 to 24.4?",
     "Which features are removed if we upgrade from 16.2 to 24.4, and can we keep them?",
     "How do 16.2 and 24.4 differ?",
