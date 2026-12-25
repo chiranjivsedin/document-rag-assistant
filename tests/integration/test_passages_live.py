@@ -106,7 +106,7 @@ def test_the_command_line_script_is_refused_too(services, tmp_path):
             "rag.health.check_services = lambda *a, **k: [];"
             "sys.argv = ['ingest.py']; runpy.run_path('scripts/ingest.py', run_name='__main__')")
     env = {**os.environ, "DATABASE_URL": services.settings.database_url, "VECTOR_TABLE": TABLE,
-           "DOCUMENTS_DIR": str(tmp_path)}
+           "DOCUMENTS_DIR": str(tmp_path), "CHUNK_CONTEXT": "false"}  # whatever .env says
 
     def script():
         return subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=90)
