@@ -5,6 +5,9 @@ the RAG side). It never indexes anything itself: an upload is recorded as pendin
 by its IndexingTracker (rag.dms.tracking), indexes it and records the outcome.
 """
 
+# DocumentLibrary has a method called `list`, which Python before 3.14 would find in the annotations after it.
+from __future__ import annotations
+
 import logging
 import threading
 import uuid

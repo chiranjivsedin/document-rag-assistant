@@ -3,7 +3,8 @@
 In this order: the Product filter; the master-list products named in the question as typed; the ones the conversation
 was last about, read from its earlier turns and not from the model's rewrite of the question; those named in that
 rewrite (the conversation then only names them in an answer). One or more named: only their documents are searched, and nothing falls back to
-another product's. None named: the whole library. Only a product that isn't in the list: the person is asked which one
+another product's. None named: the whole library, or, when the answer depends on the product (a version or an upgrade:
+rag.retrieval.version.depends_on_product) and there are several, the person is asked. Only a product that isn't in the list: the person is asked which one
 they mean, and a reply that is just a product's name asks the same question again with that product in its place.
 """
 
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from rag.comparison.product import FORMER_NAMES, named_products, not_recognised, offer, only_names_products, replace_name
 from rag.dms.tags import TagCategory
 from rag.generation.conversation import ConversationTurn
+from rag.retrieval.version import replace_version, split_version
 
 # OpenText products that the guides of other products cover as a part of them: in an ordinary question they are its
 # subject, not the product it is about, so they neither limit the search nor get a question back.
@@ -39,9 +41,10 @@ class SearchScope:
 
 
 def choose_scope(filter_code: str | None, typed: str, searched: str, categories: Iterable[TagCategory],
-                 history: Sequence[ConversationTurn] = ()) -> SearchScope:
+                 history: Sequence[ConversationTurn] = (), needs_product: bool = False) -> SearchScope:
     """`typed` is the question as asked, `searched` the one it was rewritten into (the same without a rewrite),
-    `history` the conversation's earlier turns, oldest first."""
+    `history` the conversation's earlier turns, oldest first. With `needs_product`, a question that names no product
+    at all is asked back about when the list has several."""
     categories = list(categories)
     values = [value for category in categories if category.key == "product" for value in category.values]
     labels = {value.code: value.label for value in values}
@@ -59,12 +62,17 @@ def choose_scope(filter_code: str | None, typed: str, searched: str, categories:
             known, other = _named(searched, categories)
     if known:
         return SearchScope(tuple(known), tuple(labels[code] for code in known), chosen_by, unrecognised=tuple(other))
+    active = [value.label for value in values if value.active]
     if other:
-        active = [value.label for value in values if value.active]
         about = searched if other[0] in _named(searched, categories)[1] else typed  # a rewrite may lose the name
         hint = f" {_REPLY_HINT.format(question=about)}" if active else ""
         return SearchScope(clarification=f"{not_recognised(other[0])} so I haven't searched for an answer."
                                          f"{offer(active)}{hint}")
+    # A part of a product or an older name ("Brava", "Content Server") says enough to search with.
+    if needs_product and len(active) > 1 and not any(any(named_products(text, categories))
+                                                     for text in (typed, searched)):
+        return SearchScope(clarification=f"Which product is your question about?{offer(active)} "
+                                         f"{_REPLY_HINT.format(question=searched)}")
     return SearchScope()
 
 
@@ -91,10 +99,13 @@ def _last_products(history: Sequence[ConversationTurn], categories: list[TagCate
 
 
 def question_replied_to(reply: str, history: Sequence[ConversationTurn],
-                        categories: Iterable[TagCategory]) -> str | None:
-    """The question asked again when `reply` only names a product, right after a clarification; else None. The reply's
-    product takes the place of the unlisted one ("Which databases does InfoArchive support?" + "Documentum")."""
+                        categories: Iterable[TagCategory]) -> tuple[str, str | None] | None:
+    """The question asked again when `reply` only names a product, right after a clarification, and the version the
+    reply chooses with it ("InfoArchive 26.4"), if any; else None. The reply's product takes the place of the unlisted
+    one ("Which databases does InfoArchive support?" + "Documentum"), and its version that of the question's."""
     categories = list(categories)
+    versions = [value.code for category in categories if category.key == "version" for value in category.values]
+    reply, version = split_version(reply, versions)
     match = _HINT.search(history[-1].answer) if history else None
     if match is None or not only_names_products(reply, categories):
         return None
@@ -105,7 +116,8 @@ def question_replied_to(reply: str, history: Sequence[ConversationTurn],
     new = " and ".join([labels[code] for code in known] or other)
     unlisted = _named(question, categories)[1]
     # With two unlisted products it isn't clear which one the reply replaces: the question stays as it was.
-    return replace_name(question, unlisted[0], new) if new and len(unlisted) == 1 else question
+    question = replace_name(question, unlisted[0], new) if new and len(unlisted) == 1 else question
+    return replace_version(question, version, versions) if version else (question, None)
 
 
 def _named(text: str, categories: Iterable[TagCategory]) -> tuple[list[str], list[str]]:

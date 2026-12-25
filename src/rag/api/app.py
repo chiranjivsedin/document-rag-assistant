@@ -49,7 +49,9 @@ from rag.comparison.answer import Coverage
 from rag.comparison.followup import keeps_versions
 from rag.comparison.model import extraction_fingerprint
 from rag.comparison.product import ProductChoice
-from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
+from rag.comparison.question import (
+    ComparisonQuery, asks_how_to_upgrade, looks_like_comparison, parse_comparison,
+)
 from rag.comparison.store import ChangeStore
 from rag.config import Settings, get_settings
 from rag.dms.library import DocumentLibrary, build_library
@@ -62,6 +64,7 @@ from rag.ingestion.passages import IngestionRunning
 from rag.ingestion.pipeline import IngestReport
 from rag.question_log import QuestionLog, log_entry
 from rag.retrieval.scope import SearchScope, choose_scope, question_replied_to, rewrite_fits
+from rag.retrieval.version import choose_version, depends_on_product
 from rag.service import (
     Services,
     ask,
@@ -181,6 +184,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         started = time.monotonic()
         comparison: dict | None = None  # for the log: the range, then also what the comparison covered
         scope = SearchScope()  # the products an ordinary question is searched in
+        question_version: str | None = None  # the version it names and is searched in, without a Version filter
         history = history_of(request)
         rewritten: str | None = None  # a follow-up rewritten into a complete question; None = searched as asked
 
@@ -213,11 +217,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
             if direct is None and history:
                 replied_to = question_replied_to(question, history, get_tags().categories())
             if replied_to is not None:  # which product was meant: the same question again, about that product
-                question = rewritten = replied_to
+                question = rewritten = replied_to[0]
             elif direct is None and history and settings.follow_ups:
                 rewrite = standalone_question(get_services(), question, history, follow_up_products())
-                if rewrite.rewritten and (not looks_like_comparison(question) or keeps_versions(
-                        question, rewrite.question, known_versions(get_tags()))):
+                if looks_like_comparison(question):
+                    fits = keeps_versions(question, rewrite.question, known_versions(get_tags()))
+                else:  # upgrade instructions must not come back as a comparison
+                    fits = not (asks_how_to_upgrade(question) and looks_like_comparison(rewrite.question))
+                if rewrite.rewritten and fits:
                     question = rewritten = rewrite.question
             # Only a question shaped like a comparison needs the master Version list.
             versions = known_versions(get_tags()) if direct or looks_like_comparison(question) else []
@@ -244,7 +251,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                               "items_given": len(result.retrieved), "items_cited": len(result.sources)}
             else:
                 categories = get_tags().categories()
-                scope = choose_scope(request.product, request.question, question, categories, history)
+                listed = [value.code for c in categories if c.key == "version" for value in c.values]
+                scope = choose_scope(request.product, request.question, question, categories, history,
+                                     needs_product=depends_on_product(request.question, question, listed))
                 if rewritten is not None and replied_to is None and not rewrite_fits(
                         request.question, rewritten, scope, categories):
                     question, rewritten = request.question, None
@@ -256,7 +265,11 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                                         model=settings.llm_model, model_used=False, elapsed_ms=elapsed)
                 chosen = any(code for codes in (request.tags or {}).values() for code in codes)
                 sources = tag_sources(get_tags(), request.tags) if chosen else None
-                result = ask(get_services(), question, k=request.k, version=request.version,
+                if not request.version:  # the Version filter wins over a version named in the question
+                    asked = question if replied_to else request.question
+                    question_version = (replied_to[1] if replied_to else None) or choose_version(
+                        asked, question, listed)
+                result = ask(get_services(), question, k=request.k, version=request.version or question_version,
                              product=scope.codes or None, doc_type=request.doc_type, sources=sources,
                              history=history)
         except TagNotFound as error:
@@ -289,6 +302,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 products=[ScopedProduct(code=code, label=label) for code, label in zip(scope.codes, scope.labels)],
                 chosen_by=scope.chosen_by, overruled=list(scope.overruled), unrecognised=list(scope.unrecognised),
             ) if scope.codes else None,
+            question_version=question_version,
             standalone_question=rewritten,
         )
 

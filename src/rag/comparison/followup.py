@@ -15,6 +15,7 @@ from rag.comparison.product import first_product, only_names_products, without_p
 from rag.comparison.question import ComparisonQuery, looks_like_comparison, parse_comparison
 from rag.dms.tags import TagCategory
 from rag.generation.conversation import ConversationTurn
+from rag.retrieval.version import split_version
 
 # Ends every clarification that a reply can answer: it marks the answer as one and carries the versions, since the
 # question before it may have been a follow-up without any.
@@ -58,7 +59,10 @@ def read_directly(question: str, history: Sequence[ConversationTurn], versions: 
                        question)
         return DirectComparison(query, question, context)
     asked = _asked_range(history)
-    if asked is None or not only_names_products(question, categories):
+    if asked is None:
+        return None
+    product, version = split_version(question, versions)  # "Documentum 26.4", one of the two versions compared
+    if version is not None and version not in asked or not only_names_products(product, categories):
         return None
     # The question that was asked back about, without the products it named: the reply replaces them.
     text = f"What changed between {asked[0]} and {asked[1]}?"

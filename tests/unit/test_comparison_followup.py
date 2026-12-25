@@ -53,6 +53,14 @@ def test_a_reply_naming_the_product_continues_the_question(reply):
     assert direct.shown.lower() == ("Documentum: What changed in search between 24.4 and 26.4?").lower()
 
 
+def test_a_reply_may_repeat_one_of_the_versions_compared():
+    direct = read("Documentum 26.4", ("What changed in search between 24.4 and 26.4?", ASKED))
+    assert (direct.query.low, direct.query.high) == ("24.4", "26.4")
+    assert direct.shown == "Documentum: What changed in search between 24.4 and 26.4?"
+    # Another version may mean a different range: not decided by rule.
+    assert read("Documentum 25.4", ("What changed in search between 24.4 and 26.4?", ASKED)) is None
+
+
 def test_the_reply_replaces_the_products_first_named():
     direct = read("Documentum", ("What changed in Content Management and InfoArchive between 24.4 and 26.4?", ASKED))
     assert direct.shown == "Documentum: What changed between 24.4 and 26.4?"

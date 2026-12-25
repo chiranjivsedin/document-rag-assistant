@@ -90,8 +90,8 @@ def test_a_retired_product_can_still_be_asked_about_but_is_not_offered():
 def test_a_reply_naming_a_product_asks_the_question_again():
     asked = scope("And that one?", searched="How do I install InfoArchive\non “Linux”?").clarification
     history = [ConversationTurn(question="And that one?", answer=asked)]
-    assert question_replied_to("Documentum please", history, categories()) == "How do I install Documentum\non “Linux”?"
-    both = question_replied_to("Documentum and Content Management", history, categories())
+    assert question_replied_to("Documentum please", history, categories())[0] == "How do I install Documentum\non “Linux”?"
+    both = question_replied_to("Documentum and Content Management", history, categories())[0]
     assert both == "How do I install Documentum and Content Management\non “Linux”?"
     assert question_replied_to("How do I install Documentum?", history, categories()) is None
     later = [*history, ConversationTurn(question="Thanks", answer="Welcome")]
@@ -101,7 +101,7 @@ def test_a_reply_naming_a_product_asks_the_question_again():
 
 def test_replying_with_another_unlisted_product_asks_back_about_that_one():
     asked = scope("How do I install InfoArchive?").clarification
-    question = question_replied_to("Exstream", [ConversationTurn(question="Q", answer=asked)], categories())
+    question = question_replied_to("Exstream", [ConversationTurn(question="Q", answer=asked)], categories())[0]
     assert question == "How do I install Exstream?"
     again = scope("Exstream", searched=question).clarification
     assert "“Exstream”" in again and "To ask “How do I install Exstream?”" in again
@@ -110,7 +110,7 @@ def test_replying_with_another_unlisted_product_asks_back_about_that_one():
 def test_with_two_unlisted_products_the_question_stays_as_it_was():
     asked = scope("How do I connect InfoArchive to Exstream?").clarification
     history = [ConversationTurn(question="Q", answer=asked)]
-    assert question_replied_to("Documentum", history, categories()) == "How do I connect InfoArchive to Exstream?"
+    assert question_replied_to("Documentum", history, categories())[0] == "How do I connect InfoArchive to Exstream?"
 
 
 # --- follow-ups stay with the conversation's product ---------------------------------------------
@@ -187,3 +187,74 @@ def test_a_conversation_without_a_product_still_searches_everything():
 
 def test_unknown_product_codes_sent_with_the_history_are_ignored():
     assert follow_up("And on Linux?", turn("How do I reset a password?", "made-up")) == SearchScope()
+
+
+# --- needs_product: the answer depends on the product, and the question names none ---
+
+def needing(question, cats=None, **more):
+    return choose_scope(None, question, question, cats or categories(), needs_product=True, **more)
+
+
+def test_several_products_and_none_named_gets_a_question_back():
+    found = needing("How do I upgrade to 26.4?")
+    assert found.codes == () and found.clarification == (
+        "Which product is your question about? Products you can ask about: Content Management, Documentum. To ask "
+        "\u201cHow do I upgrade to 26.4?\u201d about one of them, reply with its name or choose it in the Product filter.")
+    history = [ConversationTurn(question="How do I upgrade to 26.4?", answer=found.clarification)]
+    assert question_replied_to("Documentum", history, categories())[0] == "How do I upgrade to 26.4?"
+
+
+@pytest.mark.parametrize("question", ["How do I upgrade Content Server to 26.4?", "How do I upgrade Brava to 26.4?"])
+def test_an_older_name_or_a_component_is_enough_not_to_ask(question):
+    assert needing(question) == SearchScope()
+
+
+def test_a_named_product_is_searched_without_asking():
+    assert needing("How do I upgrade Documentum to 26.4?").codes == (DCTM,)
+
+
+def test_with_one_active_product_nothing_is_asked():
+    assert needing("How do I upgrade to 26.4?", categories(inactive=(DCTM,))) == SearchScope()
+
+
+@pytest.mark.parametrize("name", ["VIM", "Vendor Invoice Management", "Capture for SAP"])
+def test_the_names_of_vim_are_recognised(name):
+    cats = categories(("vim", "VIM / Capture for SAP"))
+    assert needing(f"How do I install {name} 26.4?", cats).codes == ("vim",)
+
+
+def test_vendor_invoice_management_is_unlisted_without_vim_in_the_list():
+    assert "Vendor Invoice Management" in scope("How do I install Vendor Invoice Management?").clarification
+
+
+# --- a reply with a product and a version ---
+
+VERSION_LIST = TagCategory(key="version", label="Version", builtin=True, multiple=False, values=[
+    TagValue(id=100 + i, category_key="version", code=code, label=code, active=True, sort_order=i)
+    for i, code in enumerate(["16.2", "22.4", "24.4", "26.4"])])
+
+
+def replied(question, reply):
+    cats = [*categories(), VERSION_LIST]
+    asked = choose_scope(None, question, question, cats, needs_product=True).clarification
+    return question_replied_to(reply, [ConversationTurn(question=question, answer=asked)], cats)
+
+
+@pytest.mark.parametrize("question, reply, expected", [
+    ("How do I upgrade?", "Documentum 26.4", ("How do I upgrade?", "26.4")),
+    ("How do I upgrade from 16.2 to 24.4?", "Documentum 26.4", ("How do I upgrade from 16.2 to 26.4?", "26.4")),
+    ("What is new in 24.4?", "Documentum version 26.4, please", ("What is new in 26.4?", "26.4")),
+    ("What is new in 24.4?", "I meant Content Management CE 26.4", ("What is new in 26.4?", "26.4")),
+    ("What is new in 24.4?", "Documentum 24.4", ("What is new in 24.4?", None)),
+    # the version it comes from: the question's target stays
+    ("How do I upgrade from 16.2 to 24.4?", "Documentum 16.2", ("How do I upgrade from 16.2 to 24.4?", None)),
+    ("How do I upgrade from 16.2 to 24.4?", "Documentum", ("How do I upgrade from 16.2 to 24.4?", None)),
+])
+def test_a_reply_may_choose_the_version_too(question, reply, expected):
+    assert replied(question, reply) == expected
+
+
+@pytest.mark.parametrize("reply", ["26.4", "Documentum 26.4 on Linux", "What is new in Documentum 26.4?",
+                                   "Documentum 19.4", "Documentum 24.4 and 26.4"])
+def test_anything_else_is_not_read_as_a_reply(reply):
+    assert replied("How do I upgrade?", reply) is None

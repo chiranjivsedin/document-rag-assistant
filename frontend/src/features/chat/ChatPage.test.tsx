@@ -796,6 +796,21 @@ describe("ChatPage, the version hint", () => {
     expect(screen.queryByText(/No version selected/)).toBeNull();
   });
 
+  it("says which version was searched when the question named it", async () => {
+    answer({ ...fromVersions("24.4"), question_version: "24.4" });
+    const { unmount } = render(<ChatPage />, { wrapper });
+    await ask("What is deprecated in 24.4?");
+    await screen.findByText("Searched only version 24.4, the one your question is about.");
+    expect(within(screen.getByRole("list", { name: "Search scope" })).getByText("version 24.4")).toBeTruthy();
+    expect(screen.queryByText(/No version selected/)).toBeNull();
+    unmount();
+
+    answer({ ...ANSWERED, no_answer: true, answer: NO_ANSWER, sources: [], question_version: "24.4" });
+    render(<ChatPage />, { wrapper });
+    await ask("What is deprecated in 24.4?");
+    await screen.findByText("No answer found in the 24.4 documents.");
+  });
+
   it("is not shown for a version comparison or a no-answer reply", async () => {
     answer(COMPARISON);
     const { unmount } = render(<ChatPage />, { wrapper });

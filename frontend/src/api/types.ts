@@ -123,6 +123,7 @@ export interface ChatResponse {
   elapsed_ms: number;
   comparison?: ComparisonScope | null; // set when the question was answered as a version comparison
   product_scope?: ProductScope | null; // null: the whole library, a comparison, or a question back
+  question_version?: string | null; // the version named in the question and searched, without a Version filter
   // Set when a follow-up (sent with history) was rewritten into a complete question: what was searched and answered.
   standalone_question?: string | null;
 }

@@ -29,8 +29,9 @@ OTHER_PRODUCTS = (
 # next to a recognised product they are part of it ("Content Server in Content Management").
 FORMER_NAMES = ("Content Server", "Content Suite", "Extended ECM", "Livelink", "xECM")
 
-# Longer names of a listed product (by code) that hold another product's name.
-FULL_NAMES = {"documentum": ("Documentum Content Management", "Documentum CM")}
+# Other names of a listed product (by code): longer ones that hold another product's name, and what a label shortens.
+FULL_NAMES = {"documentum": ("Documentum Content Management", "Documentum CM"),
+              "vim": ("Vendor Invoice Management", "Capture for SAP")}
 
 _VERSION = re.compile(r"(?<![\w.])v?\d+(?:\.\d+)+(?![\w])", re.IGNORECASE)
 _WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*")

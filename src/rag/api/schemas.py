@@ -115,6 +115,9 @@ class ChatResponse(BaseModel):
     product_scope: ProductScope | None = Field(
         default=None, description="The products searched, for an ordinary answer. None = the whole library (no "
                                   "product filtered on or named), a version comparison, or a question back")
+    question_version: str | None = Field(
+        default=None, description="Set when no Version filter was chosen and the question names one version of the "
+                                  "master list: only its documents were searched")
     standalone_question: str | None = Field(
         default=None, description="Set when a follow-up question (sent with history) was rewritten into a complete "
                                   "question: what was searched and answered. None = the question as asked")

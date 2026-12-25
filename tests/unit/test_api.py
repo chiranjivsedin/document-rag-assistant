@@ -1264,7 +1264,7 @@ def ask_about(two_products, question, rewrite=None, reply="PostgreSQL [1].", set
 
 def test_chat_searches_only_the_product_named(checks, two_products):
     body, store = ask_about(two_products, DATABASES)
-    assert [search["filter"] for search in store.searches] == [{"product": "documentum"}]
+    assert [search["filter"] for search in store.searches] == [{"product": "documentum", "version": "26.4"}]
     assert body["product_scope"] == {"products": [{"code": "documentum", "label": "Documentum"}],
                                      "chosen_by": "question", "overruled": [], "unrecognised": []}
 
@@ -1300,21 +1300,21 @@ def test_chat_searches_everything_when_no_product_is_named(checks, two_products)
 
 def test_chat_product_filter_beats_the_product_named(checks, two_products):
     body, store = ask_about(two_products, DATABASES, product=CM)
-    assert store.searches[0]["filter"] == {"product": CM}
+    assert store.searches[0]["filter"] == {"product": CM, "version": "26.4"}
     assert body["product_scope"]["chosen_by"] == "filter" and body["product_scope"]["overruled"] == ["Documentum"]
 
 
 def test_chat_with_nothing_found_in_the_product_searches_nowhere_else(checks, two_products):
     body, store = ask_about(two_products, DATABASES, reply=NO_ANSWER)
     assert body["no_answer"] is True and body["answer"] == NO_ANSWER and body["sources"] == []
-    assert [search["filter"] for search in store.searches] == [{"product": "documentum"}]
+    assert [search["filter"] for search in store.searches] == [{"product": "documentum", "version": "26.4"}]
     assert body["product_scope"]["products"][0]["label"] == "Documentum"
 
 
 def test_chat_follow_up_is_searched_in_the_conversations_product(checks, two_products):
     body, store = ask_about(two_products, "And in 23.4?", rewriter("What is deprecated in Content Management 23.4?"),
                             history=[DEPRECATED_244])
-    assert store.searches[0]["filter"] == {"product": CM}
+    assert store.searches[0]["filter"] == {"product": CM, "version": "23.4"}
     assert body["product_scope"]["chosen_by"] == "conversation"
 
 
@@ -1375,3 +1375,119 @@ def test_chat_asks_back_about_an_unlisted_product_and_continues_with_the_reply(c
     entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert [(e["outcome"], e["searched_products"]) for e in entries] == [("clarification", []),
                                                                          ("answered", ["documentum"])]
+
+
+# --- POST /chat: a version named in the question limits the search -------------------------------
+
+def filters_of(store):
+    return [search["filter"] for search in store.searches]
+
+
+def test_chat_searches_only_the_version_named(checks, two_products):
+    body, store = ask_about(two_products, "What is deprecated in Content Management 24.4?")
+    assert filters_of(store) == [{"version": "24.4", "product": CM}] and body["question_version"] == "24.4"
+
+
+def test_chat_version_filter_beats_the_version_named(checks, two_products):
+    body, store = ask_about(two_products, "What is deprecated in Documentum 24.4?", version="23.4")
+    assert filters_of(store) == [{"version": "23.4", "product": "documentum"}] and body["question_version"] is None
+
+
+def test_chat_without_a_version_searches_them_all(checks, two_products):
+    body, store = ask_about(two_products, "What is deprecated?")
+    assert filters_of(store) == [None] and body["question_version"] is None
+
+
+def test_chat_with_nothing_in_the_version_named_searches_no_other(checks, two_products):
+    services = Services(settings=SETTINGS, store=FakeStore([]), chat_model=FakeListChatModel(responses=["unused"]))
+    client = TestClient(api.create_app(SETTINGS, services=services, tags=two_products), raise_server_exceptions=False)
+    body = client.post("/chat", json={"question": "What is deprecated in Documentum 24.4?"}).json()
+    assert body["no_answer"] is True and body["question_version"] == "24.4"
+    assert filters_of(services.store) == [{"version": "24.4", "product": "documentum"}]
+
+
+def test_chat_searches_upgrade_instructions_in_the_target_version(checks, two_products):
+    body, store = ask_about(two_products, "How do I upgrade Content Management from 23.4 to 24.4?")
+    assert filters_of(store) == [{"version": "24.4", "product": CM}]
+    assert body["comparison"] is None and body["model_used"] is True
+
+
+def test_chat_upgrade_follow_up_is_not_rewritten_into_a_comparison(checks, two_products):
+    question = "How do I upgrade from 23.4 to 24.4?"
+    body, store = ask_about(two_products, question, rewriter("What changed between 23.4 and 24.4?"),
+                            history=[{"question": "What is Content Management?", "answer": "A platform [1]."}])
+    assert body["comparison"] is None and body["standalone_question"] is None
+    assert store.searches[0]["query"] == question
+
+
+def test_chat_follow_up_is_searched_in_the_version_it_asks_about(checks, two_products):
+    body, store = ask_about(two_products, "And in 23.4?", rewriter("What is deprecated in Content Management 23.4?"),
+                            history=[DEPRECATED_244])
+    assert body["question_version"] == "23.4"
+
+
+# --- POST /chat: a question that depends on the product and names none is asked back ----------------
+
+UPGRADE = "How do I upgrade from 23.4 to 24.4?"
+
+
+@pytest.mark.parametrize("question", [UPGRADE, "How do I migrate to a new server?", "What is new in 24.4?"])
+def test_chat_asks_which_product_when_the_answer_depends_on_it(checks, two_products, question):
+    body, store = ask_about(two_products, question)
+    assert store.searches == [] and body["sources"] == [] and body["model_used"] is False
+    assert body["answer"].startswith("Which product is your question about? Products you can ask about: ")
+    assert question in body["answer"] and body["no_answer"] is False and body["comparison"] is None
+
+
+def test_chat_reply_with_a_product_keeps_the_question_and_its_target_version(checks, two_products, tmp_path):
+    log = tmp_path / "questions.jsonl"
+    settings = dataclasses.replace(SETTINGS, question_log=str(log))
+    asked, _ = ask_about(two_products, UPGRADE, settings=settings)
+    model = rewriter("What changed between 23.4 and 24.4?")
+    history = [{"question": UPGRADE, "answer": asked["answer"]}]
+    body, store = ask_about(two_products, "I meant Documentum", model, settings=settings, history=history)
+    assert model.prompts == []  # read by rule, not rewritten
+    assert store.searches[0]["query"] == UPGRADE and body["comparison"] is None
+    assert filters_of(store) == [{"version": "24.4", "product": "documentum"}]
+    outcomes = [json.loads(line)["outcome"] for line in log.read_text(encoding="utf-8").splitlines()]
+    assert outcomes == ["clarification", "answered"]
+    # The next question stays with the product replied with.
+    history.append({"question": "I meant Documentum", "answer": "Run it [1].", "products": ["documentum"]})
+    body, store = ask_about(two_products, "What is deprecated in 24.4?", rewriter("What is deprecated in 24.4?"),
+                            history=history)
+    assert filters_of(store) == [{"version": "24.4", "product": "documentum"}]
+
+
+def test_chat_with_the_product_filter_or_the_conversations_product_does_not_ask(checks, two_products):
+    _, store = ask_about(two_products, UPGRADE, product=CM)
+    assert filters_of(store) == [{"version": "24.4", "product": CM}]
+    _, store = ask_about(two_products, UPGRADE, rewriter(UPGRADE), history=[DCTM_TURN])
+    assert filters_of(store) == [{"version": "24.4", "product": "documentum"}]
+
+
+def test_chat_with_one_product_in_the_library_does_not_ask(checks, fake_tags):
+    body, store = ask_about(fake_tags, UPGRADE)
+    assert filters_of(store) == [{"version": "24.4"}] and body["model_used"] is True
+
+
+def test_chat_asks_about_the_complete_question_of_a_follow_up(checks, two_products):
+    body, store = ask_about(two_products, "And in 24.4?", rewriter("How do I configure SSO in 24.4?"),
+                            history=[{"question": "How do I configure SSO?", "answer": "Use OTDS in 24.4 [1]."}])
+    assert store.searches == [] and "How do I configure SSO in 24.4?" in body["answer"]
+
+
+@pytest.mark.parametrize("reply, searched, version", [
+    ("Documentum 25.4", "How do I upgrade from 23.4 to 25.4?", "25.4"),
+    ("Documentum 24.4", UPGRADE, "24.4"),
+    ("Documentum 23.4", UPGRADE, "24.4"),  # where the upgrade starts: it still goes to 24.4
+])
+def test_chat_reply_with_a_product_and_version_needs_no_model(checks, two_products, reply, searched, version):
+    if version == "25.4" and not two_products.is_active_code("version", "25.4"):
+        two_products.add_value("version", "25.4", "25.4")
+    asked, _ = ask_about(two_products, UPGRADE)
+    model = rewriter("Something else entirely?")
+    body, store = ask_about(two_products, reply, model, history=[{"question": UPGRADE, "answer": asked["answer"]}])
+    assert model.prompts == []
+    assert store.searches[0]["query"] == body["standalone_question"] == searched
+    assert filters_of(store) == [{"version": version, "product": "documentum"}]
+    assert body["question_version"] == version and body["comparison"] is None

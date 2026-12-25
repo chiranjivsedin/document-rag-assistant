@@ -86,6 +86,33 @@ def test_not_a_comparison(question):
     assert parse_comparison(question, VERSIONS) is None
 
 
+@pytest.mark.parametrize("question", [
+    "How do I upgrade from 16.2 to 24.4?",
+    "How do I upgrade Content Management from 16.2 to 24.4?",
+    "What are the steps to migrate from 16.2 to 24.4?",
+    "Can I upgrade directly from 16.2 to 24.4?",
+    "What is the upgrade path from 16.2 to 24.4?",
+    "How to upgrade 16.2 to 24.4",
+    "How do I upgrade to a new server from 16.2 to 24.4?",
+])
+def test_upgrade_instructions_are_not_a_comparison(question):
+    assert parse_comparison(question, VERSIONS) is None
+    assert not looks_like_comparison(question)
+
+
+@pytest.mark.parametrize("question", [
+    "What changed from 16.2 to 24.4?",
+    "What changes should I expect when I upgrade from 16.2 to 24.4?",
+    "How do I find out what's new when I upgrade from 16.2 to 24.4?",
+    "Which features are removed if we upgrade from 16.2 to 24.4, and can we keep them?",
+    "How do 16.2 and 24.4 differ?",
+    "What is deprecated in the upgrade process from 16.2 to 24.4?",
+])
+def test_asking_what_changed_stays_a_comparison(question):
+    query = parse_comparison(question, VERSIONS)
+    assert (query.low, query.high) == ("16.2", "24.4")
+
+
 def test_unknown_version_is_not_a_comparison():
     assert parse_comparison("16.3 vs 24.4", VERSIONS) is None
 
