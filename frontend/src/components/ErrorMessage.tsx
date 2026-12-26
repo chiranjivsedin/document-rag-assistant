@@ -22,6 +22,8 @@ export function describeError(error: unknown): ErrorText {
         return { title: "Not possible", detail: error.detail }; // e.g. the path is taken, or indexing is running
       case 413:
         return { title: "File too large", detail: error.detail };
+      case 429:
+        return { title: "Question not sent", detail: error.detail }; // a chat limit; the detail says when to try again
       case 503:
         return {
           title: "A required service is unavailable",

@@ -138,8 +138,8 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, d
           <p className="banner banner-muted">
             <InfoIcon />
             <span className="banner-body">
-              Stopped waiting. The server may still finish this answer in the background, so the next question can
-              take a little longer.
+              Stopped waiting. The server may still finish this answer in the background. It then still counts
+              as a question, and you may have to wait a moment before asking the next one.
             </span>
           </p>
           {retry}

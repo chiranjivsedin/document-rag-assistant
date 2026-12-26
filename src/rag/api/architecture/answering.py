@@ -14,6 +14,7 @@ ANSWERING = Flow(
             how=[
                 "Up to 4 earlier turns are sent. They help to understand the question, and are never used as facts.",
                 "The API checks the session, then checks that the database and models are set up.",
+                "With Claude, it first checks the person's limits: 50 questions a day, 5 a minute, one at a time.",
             ],
             receives="What the user typed and chose.",
             produces="A checked request, or a clear message about what is unavailable.",

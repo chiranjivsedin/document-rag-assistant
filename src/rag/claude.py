@@ -5,6 +5,9 @@ comparison's structured extraction, providers.get_extractor()); nothing else imp
 """
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -44,6 +47,35 @@ class JsonReply:
     data: dict
     input_tokens: int
     output_tokens: int
+
+
+@dataclass
+class ClaudeCalls:
+    """How many chat calls Claude was reached with (see count_claude_calls)."""
+
+    made: int = 0
+
+
+_calls: ContextVar[ClaudeCalls | None] = ContextVar("claude_calls", default=None)
+
+
+@contextmanager
+def count_claude_calls() -> Iterator[ClaudeCalls]:
+    """Count the ClaudeChatModel calls made inside the block, on this thread: those Claude answered (a refusal or a
+    cut-off answer too: they are billed) and those that timed out (it was probably working). A call that was turned
+    away (rejected key, rate limit, outage, no connection) costs nothing and doesn't count."""
+    calls = ClaudeCalls()
+    token = _calls.set(calls)
+    try:
+        yield calls
+    finally:
+        _calls.reset(token)
+
+
+def _count_call() -> None:
+    calls = _calls.get()
+    if calls is not None:
+        calls.made += 1
 
 
 class ClaudeChatModel(BaseChatModel):
@@ -116,7 +148,15 @@ class ClaudeJsonExtractor:
 def _create(client: Any, model: str, request: dict[str, Any]) -> Any:
     """Send one request (asking for the server-side fallback where the model offers it); a declined or cut-off
     answer raises ClaudeIncomplete."""
-    response = client.beta.messages.create(**_with_fallback(model, request))
+    try:
+        response = client.beta.messages.create(**_with_fallback(model, request))
+    except Exception as error:
+        from rag.providers import timeout_errors  # imported here: providers builds this module's models
+
+        if isinstance(error, timeout_errors()):
+            _count_call()
+        raise
+    _count_call()
     _check(response, _usage(response))
     return response
 

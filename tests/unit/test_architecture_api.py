@@ -110,7 +110,7 @@ def test_the_comparison_and_security_numbers_match_the_code():
     assert f"at least {MIN_LENGTH} characters" in security
     assert f"for {TEMPORARY_PASSWORD_LIFETIME.days} days" in security
     assert f"lasts {get_settings({}).session_hours} hours" in security
-    assert len(TABLES) == 10 and "ten tables" in ARCHITECTURE.database.intro
+    assert len(TABLES) == 11 and "eleven tables" in ARCHITECTURE.database.intro
 
 
 def test_the_numbers_in_the_text_match_the_code():
@@ -121,6 +121,9 @@ def test_the_numbers_in_the_text_match_the_code():
     assert f"{DEFAULT_PASSAGES['anthropic']} with Claude or {DEFAULT_PASSAGES['ollama']} with Ollama" in text
     assert f"up to {MAX_TURNS} earlier turns" in text and f"last {MAX_TURNS} answered turns" in text
     assert f"about {get_settings({}).chunk_size:,} characters" in text
+    daily, per_minute = get_settings({}).chat_daily_limit, get_settings({}).chat_per_minute_limit
+    assert f"{daily} questions a day and {per_minute} a minute" in text
+    assert f"{daily} questions a day, {per_minute} a minute" in FLOWS["answering"].model_dump_json()
 
 
 def test_the_flows_numbers_match_the_code():

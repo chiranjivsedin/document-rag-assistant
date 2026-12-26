@@ -68,7 +68,7 @@ def log_entry(
     searched_products: Sequence[str] = (),
 ) -> dict:
     """One log entry. `outcome`: "answered", "no_answer", "clarification" (asked back which product
-    is meant), "unavailable" or "error"; `passages`: every passage given to
+    is meant), "limited" (a chat limit was reached, nothing was asked), "unavailable" or "error"; `passages`: every passage given to
     the model, numbered as the answer cites them; `error`: a client-safe reason (never an exception's message);
     `comparison`: set for a version comparison (its range, product, coverage and how many items were given and cited);
     `standalone_question`: the complete question a follow-up was rewritten into (what was searched), with

@@ -129,7 +129,7 @@ FOLDER = Component(
 
 DATABASE = Component(
     id="database", name="PostgreSQL", tagline="With pgvector for search", status="built",
-    what="Stores the passages, document records, tags, prepared changes, users and sessions.",
+    what="Stores the passages, document records, tags, prepared changes, users, sessions and daily question counts.",
     why="With the pgvector extension, one database holds both ordinary records and embeddings. The search by meaning "
         "and the product and version filters then run in one query.",
     how=[
@@ -209,8 +209,9 @@ OVERVIEW = Overview(
         Feature(name="Saved chats", status="planned", note="The open chat survives a reload, but there is no list of earlier chats."),
         Feature(name="Sign-in lockout", status="planned", note="Repeated wrong passwords don't block an account yet."),
         Feature(name="Audit log", status="planned", note="There is no record of who changed what."),
-        Feature(name="API rate limits and usage quotas", status="planned",
-                note="Nothing limits how many questions a person can ask, or what they cost."),
+        Feature(name="Chat limits", status="built",
+                note="With Claude, each user can ask 50 questions a day and 5 a minute, one at a time. "
+                     "Administrators have no daily limit."),
         Feature(name="Scanned PDFs", status="not_built", note="Only PDFs with selectable text can be indexed."),
         Feature(name="Vector index", status="not_built", note="Search may slow down as the library grows."),
     ],
