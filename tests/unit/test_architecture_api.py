@@ -96,7 +96,8 @@ def test_the_roles_are_the_ones_the_api_applies():
 
 def test_the_comparison_and_security_numbers_match_the_code():
     from rag.auth.manage import TEMPORARY_PASSWORD_LIFETIME
-    from rag.auth.passwords import MIN_LENGTH
+    from rag.auth import attempts
+    from rag.auth.passwords import MAX_PARALLEL, MIN_LENGTH
     from rag.comparison.answer import COMPACT_ABOVE
     from rag.comparison.extract import BATCH_OVERLAP, BATCH_PAGES, MIN_QUOTE_CHARS
     from rag.comparison.question import ComparisonQuery, parse_comparison
@@ -110,6 +111,11 @@ def test_the_comparison_and_security_numbers_match_the_code():
     assert f"at least {MIN_LENGTH} characters" in security
     assert f"for {TEMPORARY_PASSWORD_LIFETIME.days} days" in security
     assert f"lasts {get_settings({}).session_hours} hours" in security
+    assert f"After {attempts.PER_USERNAME_AND_ADDRESS} wrong passwords" in security
+    assert f"{attempts.PER_USERNAME_AND_ADDRESS} wrong tries for a username and {attempts.PER_ADDRESS} in total" in security
+    assert f"gets {attempts.PER_USERNAME} from all addresses" in security
+    assert security.count(f"ithin {attempts.WINDOW_SECONDS // 60} minutes") == 2
+    assert f"Only {MAX_PARALLEL} passwords" in security
     assert len(TABLES) == 11 and "eleven tables" in ARCHITECTURE.database.intro
 
 

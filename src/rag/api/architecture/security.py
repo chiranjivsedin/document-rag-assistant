@@ -30,11 +30,14 @@ SECURITY = Flow(
                 "Passwords are stored as an Argon2id hash. This is a one-way code, and is slow to guess on purpose.",
                 "A wrong username, a wrong password and a disabled account all give the same message.",
                 "They also take about the same time, so nobody can find out which usernames exist.",
+                "After 5 wrong passwords for a username within 15 minutes, further tries from the same place are "
+                "refused for a while.",
+                "Only 2 passwords are checked at the same moment, because each check needs a lot of memory.",
             ],
             receives="A username and password.",
             produces="Yes or no.",
             example="Sam types the temporary password, and it matches.",
-            files=["src/rag/auth/passwords.py", "src/rag/auth/sessions.py"],
+            files=["src/rag/auth/passwords.py", "src/rag/auth/sessions.py", "src/rag/auth/attempts.py"],
         ),
         Step(
             id="start-session", name="A session starts", tagline="A token in a cookie", status="built",
@@ -116,6 +119,10 @@ SECURITY = Flow(
         Safeguard(problem="Someone steals a copy of the database",
                   handling="It holds no passwords or usable session tokens. The passages of our documents are "
                            "readable, so copies must still be kept safe."),
+        Safeguard(problem="Someone keeps guessing passwords",
+                  handling="Within 15 minutes, one internet address gets 5 wrong tries for a username and 20 in total. "
+                           "One username gets 50 from all addresses together. After that, sign-in is refused until "
+                           "enough time has passed. A password reset by an administrator lifts it for that username."),
         Safeguard(problem="An administrator tries to disable their own account",
                   handling="It is refused. The last active administrator can't be removed either."),
         Safeguard(problem="An uploaded file has a dangerous name or is too large",
@@ -139,8 +146,8 @@ SECURITY = Flow(
         ["See this page", "No", "Yes"],
     ])],
     features=[
-        Feature(name="Sign-in lockout", status="planned",
-                note="Repeated wrong passwords don't block an account yet."),
+        Feature(name="Sign-in lockout", status="built",
+                note="Repeated wrong passwords block further tries for up to 15 minutes."),
         Feature(name="Audit log", status="planned", note="There is no record of who changed what."),
         Feature(name="HTTPS", status="planned",
                 note="The app doesn't encrypt traffic itself. This is needed before it is used over a network."),

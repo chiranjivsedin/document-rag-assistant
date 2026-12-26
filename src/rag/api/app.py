@@ -43,6 +43,7 @@ from rag.api.schemas import (
     ProductScope,
     ScopedProduct,
 )
+from rag.auth.attempts import SignInAttempts
 from rag.auth.manage import UserAdmin
 from rag.auth.sessions import Authenticator
 from rag.auth.store import UserStore
@@ -480,8 +481,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         auth = get_auth()
         return UserAdmin(auth.users, now=auth.now)
 
-    app.include_router(auth_routes(settings, get_auth, get_user_admin))
-    app.include_router(user_routes(get_user_admin))
+    attempts = SignInAttempts()
+    app.include_router(auth_routes(settings, get_auth, get_user_admin, attempts))
+    app.include_router(user_routes(get_user_admin, attempts))
     app.include_router(architecture_routes())
     app.include_router(document_routes(settings, get_library, jobs, start_indexing_if_idle))
     app.include_router(tag_routes(settings, get_tags))

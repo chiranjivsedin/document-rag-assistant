@@ -1,7 +1,11 @@
 """Passwords: hashed with Argon2id (argon2-cffi's recommended settings, never stored or logged as typed), and the
-rules a new password must meet."""
+rules a new password must meet.
+
+Hashing takes 64 MB of memory each time, on purpose, so only MAX_PARALLEL run at once; others wait their turn (a fraction
+of a second). Without that, a burst of sign-ins used the web server's 40 threads at once: 2.5 GB."""
 
 import secrets
+import threading
 from functools import cache
 
 from argon2 import PasswordHasher
@@ -13,7 +17,10 @@ MAX_LENGTH = 256  # hashing is slow on purpose; an enormous password would only 
 # No characters that are easily mistaken for each other when read out or typed (0/O, 1/l/I, o).
 _TEMPORARY_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
+MAX_PARALLEL = 2
+
 _hasher = PasswordHasher()
+_hashing = threading.BoundedSemaphore(MAX_PARALLEL)
 
 
 class WeakPassword(ValueError):
@@ -39,13 +46,15 @@ def generate_temporary_password() -> str:
 
 
 def hash_password(password: str) -> str:
-    return _hasher.hash(password)
+    with _hashing:
+        return _hasher.hash(password)
 
 
 def verify_password(password_hash: str, password: str) -> bool:
     """Whether `password` matches the stored hash. A damaged or unknown hash is a non-match, never an error."""
     try:
-        return _hasher.verify(password_hash, password)
+        with _hashing:
+            return _hasher.verify(password_hash, password)
     except (VerificationError, InvalidHashError):
         return False
 
@@ -66,4 +75,4 @@ def spend_verify_time(password: str) -> None:
 
 @cache
 def _dummy_hash() -> str:
-    return _hasher.hash("no account has this password; it only costs the same time")
+    return hash_password("no account has this password; it only costs the same time")

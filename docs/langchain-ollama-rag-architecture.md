@@ -663,7 +663,7 @@ RAG/
 - **File types:** only PDF, Markdown and text. No Word, Excel, PowerPoint or HTML; no OCR for scanned PDFs.
 - **Search:** no relevance cut-off on distance, no vector index (every search compares against every chunk, which is fine at prototype size but will slow down with many documents). The keyword search has no synonyms: "PostgreSQL" in a question doesn't match "Postgres" in the documents (the vector search still may).
 - **Smarter chunking:** no splitting by Markdown headings; tables in PDFs come out as plain text in reading order.
-- **Product features:** no dedicated release-notes view, no sign-in lockout or audit log yet, no automatic tagging, no version ranges in filters. In Chat, the example questions follow the Version filter instead.
+- **Product features:** no dedicated release-notes view, no audit log yet, no automatic tagging, no version ranges in filters. In Chat, the example questions follow the Version filter instead.
 - **Deployment:** runs only on a developer machine; no server deployment, no production server settings for uvicorn.
 
 **Known limitations and inconsistencies:**

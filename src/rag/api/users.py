@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
 from rag.api.auth import current_user
 from rag.api.errors import backend_failure
 from rag.api.schemas import ErrorResponse
+from rag.auth.attempts import SignInAttempts
 from rag.auth.manage import OwnAccount, OwnPassword, UserAdmin, UserNotFound
 from rag.auth.store import LastAdmin, User, UserExists
 
@@ -88,7 +89,7 @@ def call(action: Callable[[], T]) -> T:
         raise HTTPException(status_code=failure[0], detail=failure[1]) from None
 
 
-def user_routes(get_admin: Callable[[], UserAdmin]) -> APIRouter:
+def user_routes(get_admin: Callable[[], UserAdmin], attempts: SignInAttempts) -> APIRouter:
     router = APIRouter(prefix="/users", tags=["users"])
     errors = {403: {"model": ErrorResponse}, 503: {"model": ErrorResponse}}
 
@@ -125,6 +126,7 @@ def user_routes(get_admin: Callable[[], UserAdmin]) -> APIRouter:
         previous one stops working at once and their sessions end. Not for your own: PUT /auth/password."""
         by = actor(request)
         user, password = call(lambda: get_admin().reset_password(by, user_id))
+        attempts.forget_username(user.username)  # they can use the new password at once
         response.headers["Cache-Control"] = "no-store"
         logger.info("%s reset the password of %s", by.username, user.username)
         return TemporaryPassword(user=user_body(user), temporary_password=password)
