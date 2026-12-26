@@ -272,6 +272,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                     fits = keeps_versions(question, rewrite.question, known_versions(get_tags()))
                 else:  # upgrade instructions must not come back as a comparison
                     fits = not (is_about_upgrading(question) and looks_like_comparison(rewrite.question))
+                # The earlier question added to a refused rewrite must not make this one a comparison.
+                if rewrite.reason is not None and looks_like_comparison(rewrite.question):
+                    fits = False
                 if rewrite.rewritten and fits:
                     question = rewritten = rewrite.question
             # Only a question shaped like a comparison needs the master Version list.

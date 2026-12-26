@@ -385,6 +385,25 @@ def test_a_failed_rewrite_still_answers_the_question_as_asked(checks, fake_tags)
     assert store.searches[0]["query"] == "And in 23.4?"
 
 
+def test_a_follow_up_the_model_answered_is_searched_with_the_question_it_is_about(checks, two_products):
+    # gemma3:4b repeated the earlier answer instead of rewriting the question.
+    history = [{"question": "How do I install Content Management 24.4?", "answer": "Stop all services [1].",
+                "products": ["content-management"]}]
+    body, store = ask_about(two_products, "What are the prerequisites?",
+                            rewriter("To install Content Management 24.4, you must stop all services."), history=history)
+    searched = "What are the prerequisites? (about: How do I install Content Management 24.4?)"
+    assert store.searches[0]["query"] == body["standalone_question"] == searched
+    assert store.searches[0]["filter"] == {"product": "content-management", "version": "24.4"}
+
+
+def test_the_question_a_follow_up_is_about_never_makes_it_a_comparison(checks, two_products):
+    history = [{"question": "What changed in Content Management between 23.4 and 24.4?", "answer": "Search [1]."}]
+    body, store = ask_about(two_products, "What are the prerequisites?", rewriter("Search was changed."),
+                            history=history)
+    assert body["comparison"] is None and body["standalone_question"] is None
+    assert store.searches[0]["query"] == "What are the prerequisites?"
+
+
 def test_the_filters_chosen_still_apply_to_a_rewritten_question(checks, fake_tags):
     client, store = follow_up_client(rewriter("What is deprecated in Content Management 23.4?"), fake_tags)
     client.post("/chat", json={"question": "And in 23.4?", "history": [DEPRECATED_244], "version": "24.4",

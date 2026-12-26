@@ -89,7 +89,7 @@ def standalone_question(services: Services, question: str, history: Sequence[Con
                         products: Iterable[str] = ()) -> Rewrite:
     """The question to search and answer with: a follow-up rewritten into a complete question from the conversation
     (rag.generation.rewrite), or the question as asked (a first question, FOLLOW_UPS off, or a rewrite that failed
-    its checks). `products`: the master list's product codes and labels (product_names())."""
+    its checks; a short question then gets the earlier question it is about added). `products`: the master list's product codes and labels (product_names())."""
     if not history or services.rewrite_model is None or not services.settings.follow_ups:
         return Rewrite(question, False)
     return condense(question, history, services.rewrite_model, products)

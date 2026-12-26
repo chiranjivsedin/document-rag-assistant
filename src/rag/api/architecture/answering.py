@@ -27,9 +27,10 @@ ANSWERING = Flow(
             why="The search sees only the question's words. \"And in 23.4?\" alone would find nothing useful.",
             how=[
                 "A language model does the rewriting. With Claude it is a smaller, cheaper model.",
-                "Code then checks the result. If it adds a version or product nobody mentioned, the question is used "
-                "as typed.",
-                "The user sees the new question above the answer, as \"Searched for\".",
+                "Code then checks the result. It must be a question, keep the user's key words, and add no version or "
+                "product nobody mentioned.",
+                "If a check fails, the question is used as typed. A short one gets the earlier question added.",
+                "The user sees the new question above the answer, as \"Searched for\", unless it is long.",
             ],
             receives="The question and the earlier turns.",
             produces="A complete question.",
