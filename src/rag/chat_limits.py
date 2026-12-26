@@ -128,8 +128,8 @@ class ChatLimits:
     def _start(self, user_id: int) -> float:
         with self._lock:
             if user_id in self._asking:
-                raise ChatLimitReached("Your previous question is still being answered, even if you cancelled it. "
-                                       "Try again when it has finished.", 5)
+                raise ChatLimitReached("Your previous question is still being answered, even if you cancelled it or "
+                                       "reloaded the page. Try again when it has finished.", 5)
             now = self._clock()
             recent = [t for t in self._recent.get(user_id, []) if now - t < WINDOW_SECONDS]
             if self.per_minute and len(recent) >= self.per_minute:

@@ -59,7 +59,7 @@ export function PasswordForm({
       onChanged();
     } catch (failure) {
       setError(
-        failure instanceof ApiError && failure.status === 400
+        failure instanceof ApiError && (failure.status === 400 || failure.status === 429) // wrong, or too many wrong
           ? { title: "Not changed", detail: failure.detail }
           : describeError(failure),
       );

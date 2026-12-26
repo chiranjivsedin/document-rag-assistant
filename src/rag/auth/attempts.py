@@ -13,6 +13,9 @@ count, so waiting always helps.
 A try is counted before the password is checked and given back if it turns out not to be a wrong password, so many
 tries at the same moment can't get past a limit together. The counts are in this process's memory, which is enough
 because the API runs as a single process (see rag.api.jobs); a restart clears them.
+
+Change password checks the current password under the same limits but with counts of its own, so wrong guesses there (at
+a computer left signed in, say) don't stop the owner from signing in.
 """
 
 import ipaddress
@@ -30,17 +33,19 @@ Key = tuple[str | None, str | None]  # (username, address); None = any
 
 
 class TooManyAttempts(Exception):
-    """The sign-in was refused unchecked; the message is for the person, `retry_after` in seconds."""
+    """The try was refused unchecked; the message is for the person, `retry_after` in seconds."""
 
-    def __init__(self, retry_after: int):
+    def __init__(self, retry_after: int, reason: str):
         minutes = math.ceil(retry_after / 60)
-        super().__init__(f"Too many failed sign-in attempts. Try again in {minutes} minute{'' if minutes == 1 else 's'}.")
+        super().__init__(f"{reason} Try again in {minutes} minute{'' if minutes == 1 else 's'}.")
         self.retry_after = retry_after
 
 
 class SignInAttempts:
-    def __init__(self, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, clock: Callable[[], float] = time.monotonic,
+                 reason: str = "Too many failed sign-in attempts."):
         self._clock = clock
+        self._reason = reason  # how a refusal's message starts
         self._lock = threading.Lock()
         self._failures: dict[Key, list[float]] = {}  # when each failure (or try still being checked) started
         self._next_cleanup = 0.0
@@ -59,7 +64,7 @@ class SignInAttempts:
                 if len(recent) >= limit:
                     wait = max(wait, recent[-limit] + WINDOW_SECONDS - now)
             if wait:
-                raise TooManyAttempts(max(1, math.ceil(wait)))
+                raise TooManyAttempts(max(1, math.ceil(wait)), self._reason)
             for key in limits:
                 self._failures.setdefault(key, []).append(now)
         return Attempt(self, username, address, now)

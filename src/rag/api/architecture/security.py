@@ -122,7 +122,8 @@ SECURITY = Flow(
         Safeguard(problem="Someone keeps guessing passwords",
                   handling="Within 15 minutes, one internet address gets 5 wrong tries for a username and 20 in total. "
                            "One username gets 50 from all addresses together. After that, sign-in is refused until "
-                           "enough time has passed. A password reset by an administrator lifts it for that username."),
+                           "enough time has passed. A password reset by an administrator lifts it for that username. "
+                           "Change password has the same limits, counted separately."),
         Safeguard(problem="An administrator tries to disable their own account",
                   handling="It is refused. The last active administrator can't be removed either."),
         Safeguard(problem="An uploaded file has a dangerous name or is too large",

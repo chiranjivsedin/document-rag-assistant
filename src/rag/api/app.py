@@ -482,8 +482,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         return UserAdmin(auth.users, now=auth.now)
 
     attempts = SignInAttempts()
-    app.include_router(auth_routes(settings, get_auth, get_user_admin, attempts))
-    app.include_router(user_routes(get_user_admin, attempts))
+    password_attempts = SignInAttempts(reason="Too many wrong passwords.")  # for Change password
+    app.include_router(auth_routes(settings, get_auth, get_user_admin, attempts, password_attempts))
+    app.include_router(user_routes(get_user_admin, attempts, password_attempts))
     app.include_router(architecture_routes())
     app.include_router(document_routes(settings, get_library, jobs, start_indexing_if_idle))
     app.include_router(tag_routes(settings, get_tags))

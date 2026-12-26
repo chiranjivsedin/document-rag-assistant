@@ -1,4 +1,4 @@
-"""Limits on failed sign-ins (rag.auth.attempts), on their own and through POST /auth/login."""
+"""Limits on wrong passwords (rag.auth.attempts), on their own, through POST /auth/login and PUT /auth/password."""
 
 import threading
 import time
@@ -216,6 +216,65 @@ def test_a_reset_by_an_administrator_lifts_the_refusal(make_client, users):
     user_id = users.get_user("asha").id
     temporary = admin.post(f"/users/{user_id}/temporary-password").json()["temporary_password"]
     assert sign_in(client, password=temporary).status_code == 200
+
+
+# --- Change password ---------------------------------------------------------------------------
+
+NEW_PASSWORD = "a brand new password"
+
+
+def change(client, current, new=NEW_PASSWORD):
+    return client.put("/auth/password", json={"current_password": current, "new_password": new})
+
+
+def test_after_five_wrong_current_passwords_even_the_right_one_is_refused(make_client):
+    client = make_client()
+    sign_in(client)
+    assert [change(client, WRONG).status_code for _ in range(5)] == [400] * 5
+    response = change(client, PASSWORD)
+    assert response.status_code == 429
+    assert response.json() == {"detail": "Too many wrong passwords. Try again in 15 minutes."}
+    assert 890 <= int(response.headers["retry-after"]) <= 900
+    assert client.get("/auth/me").status_code == 200  # still signed in
+    # Guesses at a computer left signed in don't stop the owner from signing in, there or anywhere.
+    assert sign_in(TestClient(client.app, base_url="https://testserver")).status_code == 200
+
+
+def test_failed_sign_ins_do_not_block_a_password_change(make_client):
+    client = make_client()
+    sign_in(client)
+    other = TestClient(client.app, base_url="https://testserver")
+    for _ in range(6):
+        sign_in(other, password=WRONG)
+    assert change(client, PASSWORD).status_code == 204
+
+
+def test_only_wrong_current_passwords_count(make_client, users):
+    client = make_client()
+    sign_in(client)
+    for _ in range(6):
+        assert change(client, PASSWORD, "short").status_code == 422
+        assert change(client, PASSWORD, PASSWORD).status_code == 422
+    users.fail_on["replace_password"] = psycopg.OperationalError("down")
+    for _ in range(6):
+        assert change(client, PASSWORD).status_code == 503
+    users.fail_on.clear()
+    for _ in range(4):
+        change(client, WRONG)
+    assert change(client, PASSWORD).status_code == 204
+    assert [change(client, WRONG).status_code for _ in range(5)] == [400] * 5  # a success started the count again
+
+
+def test_a_reset_by_an_administrator_also_lifts_it_for_change_password(make_client, users):
+    client = make_client()
+    sign_in(client)
+    for _ in range(6):
+        change(client, WRONG)
+    admin = TestClient(client.app, base_url="https://testserver")
+    sign_in(admin, "lead")
+    temporary = admin.post(f"/users/{users.get_user('asha').id}/temporary-password").json()["temporary_password"]
+    assert sign_in(client, password=temporary).status_code == 200
+    assert change(client, temporary).status_code == 204
 
 
 # --- memory ------------------------------------------------------------------------------------
