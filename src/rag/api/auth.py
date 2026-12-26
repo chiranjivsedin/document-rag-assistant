@@ -37,7 +37,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from rag.api.errors import backend_failure
 from rag.api.schemas import ErrorResponse
-from rag.auth.attempts import SignInAttempts, TooManyAttempts, client_address
+from rag.auth.attempts import Attempt, SignInAttempts, TooManyAttempts, client_address
 from rag.auth.manage import SamePassword, UserAdmin, UserNotFound, WrongCurrentPassword
 from rag.auth.passwords import WeakPassword
 from rag.auth.sessions import SESSION_COOKIE, Authenticator, TemporaryPasswordExpired
@@ -161,7 +161,8 @@ class RequireSignIn:
 
 
 def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
-                get_admin: Callable[[], UserAdmin], attempts: SignInAttempts) -> APIRouter:
+                get_admin: Callable[[], UserAdmin], attempts: SignInAttempts,
+                password_attempts: SignInAttempts) -> APIRouter:
     router = APIRouter(prefix="/auth", tags=["auth"])
     cookie = {"httponly": True, "secure": settings.session_cookie_secure, "samesite": "strict", "path": "/"}
 
@@ -172,20 +173,24 @@ def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
             logger.error("Sign-in is unavailable", exc_info=error)
             raise HTTPException(status_code=503, detail=SIGN_IN_UNAVAILABLE) from None
 
+    def start_attempt(counts: SignInAttempts, username: str, request: Request, what: str) -> tuple[Attempt, str]:
+        """Count one password check, and the address it is counted for; 429 when there were too many wrong ones."""
+        address = client_address(request.client.host if request.client else None,
+                                 request.headers.getlist("x-forwarded-for"), settings.trusted_proxy_count)
+        try:
+            return counts.start(username, address), address
+        except TooManyAttempts as error:
+            logger.warning("Refused a %s for %r from %s: too many failed attempts", what, username[:64], address)
+            raise HTTPException(status_code=429, detail=str(error),
+                                headers={"Retry-After": str(error.retry_after)}) from None
+
     @router.post("/login", response_model=CurrentUser,
                  responses={401: {"model": ErrorResponse}, 429: {"model": ErrorResponse},
                             503: {"model": ErrorResponse}})
     def login(body: LoginRequest, request: Request, response: Response) -> CurrentUser:
         """Sign in: a right username and password set the session cookie. Any wrong detail gives the same 401.
         After too many wrong ones (rag.auth.attempts): 429 with Retry-After, even for the right password."""
-        address = client_address(request.client.host if request.client else None,
-                                 request.headers.getlist("x-forwarded-for"), settings.trusted_proxy_count)
-        try:
-            attempt = attempts.start(body.username, address)
-        except TooManyAttempts as error:
-            logger.warning("Refused a sign-in for %r from %s: too many failed attempts", body.username[:64], address)
-            raise HTTPException(status_code=429, detail=str(error),
-                                headers={"Retry-After": str(error.retry_after)}) from None
+        attempt, address = start_attempt(attempts, body.username, request, "sign-in")
         try:
             auth = authenticator()
             auth.sign_out(request.cookies.get(SESSION_COOKIE))  # a sign-in always starts a fresh session
@@ -236,27 +241,34 @@ def auth_routes(settings: Settings, get_auth: Callable[[], Authenticator],
         return current_user_body(user)
 
     @router.put("/password", status_code=204,
-                responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}})
+                responses={400: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 429: {"model": ErrorResponse},
+                           503: {"model": ErrorResponse}})
     def change_password(body: PasswordChange, request: Request) -> Response:
         """Change your own password. Your other sessions end; this one stays signed in. With a
-        temporary password this is the only way on: `current_password` is then the temporary one."""
+        temporary password this is the only way on: `current_password` is then the temporary one. After too many wrong
+        current passwords (rag.auth.attempts): 429 with Retry-After, even for the right one."""
         user = current_user(request)
         if user is None:  # not reachable through RequireSignIn
             raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED)
+        attempt, _ = start_attempt(password_attempts, user.username, request, "password change")
         try:
             get_admin().change_own_password(user, body.current_password, body.new_password,
                                             request.cookies.get(SESSION_COOKIE))
         except WrongCurrentPassword as error:
             raise HTTPException(status_code=400, detail=str(error)) from None
         except (WeakPassword, SamePassword) as error:
+            attempt.not_a_failure()  # the current password was right
             raise HTTPException(status_code=422, detail=str(error)) from None
         except UserNotFound:
+            attempt.not_a_failure()
             raise HTTPException(status_code=401, detail=SIGN_IN_REQUIRED) from None
         except Exception as error:
+            attempt.not_a_failure()
             failure = backend_failure(error)
             if failure is None:
                 raise
             raise HTTPException(status_code=failure[0], detail=failure[1]) from None
+        attempt.succeeded()
         logger.info("User %s changed their password", user.username)
         return Response(status_code=204)
 

@@ -89,7 +89,7 @@ def call(action: Callable[[], T]) -> T:
         raise HTTPException(status_code=failure[0], detail=failure[1]) from None
 
 
-def user_routes(get_admin: Callable[[], UserAdmin], attempts: SignInAttempts) -> APIRouter:
+def user_routes(get_admin: Callable[[], UserAdmin], *attempts: SignInAttempts) -> APIRouter:
     router = APIRouter(prefix="/users", tags=["users"])
     errors = {403: {"model": ErrorResponse}, 503: {"model": ErrorResponse}}
 
@@ -126,7 +126,8 @@ def user_routes(get_admin: Callable[[], UserAdmin], attempts: SignInAttempts) ->
         previous one stops working at once and their sessions end. Not for your own: PUT /auth/password."""
         by = actor(request)
         user, password = call(lambda: get_admin().reset_password(by, user_id))
-        attempts.forget_username(user.username)  # they can use the new password at once
+        for counts in attempts:
+            counts.forget_username(user.username)  # they can use the new password at once
         response.headers["Cache-Control"] = "no-store"
         logger.info("%s reset the password of %s", by.username, user.username)
         return TemporaryPassword(user=user_body(user), temporary_password=password)
