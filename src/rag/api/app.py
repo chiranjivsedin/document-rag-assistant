@@ -232,6 +232,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         comparison: dict | None = None  # for the log: the range, then also what the comparison covered
         scope = SearchScope()  # the products an ordinary question is searched in
         question_version: str | None = None  # the version it names and is searched in, without a Version filter
+        version_overruled: str | None = None  # another version the question names, overruled by the Version filter
         history = history_of(request)
         rewritten: str | None = None  # a follow-up rewritten into a complete question; None = searched as asked
 
@@ -320,6 +321,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                     asked = question if replied_to else request.question
                     question_version = (replied_to[1] if replied_to else None) or choose_version(
                         asked, question, listed)
+                else:  # only as typed: the conversation's version is no surprise once the filter was changed
+                    named = choose_version(request.question, request.question, listed)
+                    version_overruled = named if named != request.version else None
                 result = ask(get_services(), question, k=request.k, version=request.version or question_version,
                              product=scope.codes or None, doc_type=request.doc_type, sources=sources,
                              history=history)
@@ -354,6 +358,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
                 chosen_by=scope.chosen_by, overruled=list(scope.overruled), unrecognised=list(scope.unrecognised),
             ) if scope.codes else None,
             question_version=question_version,
+            version_overruled=version_overruled,
             standalone_question=rewritten,
         )
 

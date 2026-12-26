@@ -633,6 +633,13 @@ textarea {
   color: var(--warn);
 }
 
+/* A product or version the app read from the question or the conversation; no filter set it. */
+.tag-auto {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-text);
+}
+
 .tag-mark {
   font-style: italic;
   white-space: pre;
@@ -1431,6 +1438,11 @@ textarea {
   align-items: center;
   gap: 8px;
   color: var(--text-3);
+}
+
+.preview-close {
+  flex: none;
+  margin: -6px -8px -6px auto;
 }
 
 .source-path {

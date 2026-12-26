@@ -1411,6 +1411,19 @@ def test_chat_searches_only_the_version_named(checks, two_products):
 def test_chat_version_filter_beats_the_version_named(checks, two_products):
     body, store = ask_about(two_products, "What is deprecated in Documentum 24.4?", version="23.4")
     assert filters_of(store) == [{"version": "23.4", "product": "documentum"}] and body["question_version"] is None
+    assert body["version_overruled"] == "24.4"
+
+
+@pytest.mark.parametrize("question, history", [
+    ("What is deprecated in Documentum 23.4?", []),  # the same version
+    ("What is deprecated in Documentum?", []),
+    ("Does Documentum support PostgreSQL 16.2?", []),  # another software's version
+    ("What replaces it?", [{"question": "What is deprecated in Documentum 24.4?", "answer": "The client [1]."}]),
+])
+def test_chat_version_filter_that_agrees_with_the_question_is_no_surprise(checks, two_products, question, history):
+    body, store = ask_about(two_products, question, rewriter("What replaces the client in Documentum 24.4?"),
+                            version="23.4", history=history)
+    assert store.searches[0]["filter"]["version"] == "23.4" and body["version_overruled"] is None
 
 
 def test_chat_without_a_version_searches_them_all(checks, two_products):
