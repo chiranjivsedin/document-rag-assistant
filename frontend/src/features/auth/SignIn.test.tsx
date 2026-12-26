@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -219,5 +219,53 @@ describe("Signing out and sessions ending", () => {
     await waitFor(() => expect(vi.mocked(globalThis.fetch).mock.calls.some(([url]) => url === "/comparison/status")).toBe(true));
     expect(screen.getByRole("complementary", { name: "Main menu" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+  });
+});
+
+describe("The saved chat when signing out", () => {
+  const REPLY = { answer: "Private answer.", no_answer: false, sources: [], model: "m", elapsed_ms: 5 };
+  const routes = { "/chat": () => Response.json(REPLY), "/documents": () => Response.json({ documents: [] }) };
+
+  async function openAndAsk(user: ReturnType<typeof userEvent.setup>) {
+    render(<App />);
+    await screen.findByRole("complementary", { name: "Main menu" });
+    await user.type(screen.getByLabelText("Question"), "Q?{Enter}");
+    await screen.findByText("Private answer.");
+  }
+
+  it("is erased by Sign out, so signing in again starts empty", async () => {
+    server({ signedIn: true, routes });
+    const user = userEvent.setup();
+    await openAndAsk(user);
+    await user.click(screen.getByRole("button", { name: /^Account: / }));
+    await user.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(sessionStorage).toHaveLength(0);
+    await signInAs(user, "asha", PASSWORD);
+    expect(await screen.findByText("What would you like to know?")).toBeTruthy();
+    expect(screen.queryByText("Private answer.")).toBeNull();
+  });
+
+  it("is erased when the user signs out in another tab", async () => {
+    server({ signedIn: true, routes });
+    await openAndAsk(userEvent.setup());
+    act(() => {
+      window.dispatchEvent(new StorageEvent("storage", { key: "rag-assistant-signed-out", newValue: "1" }));
+    });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it("comes back when the session expired and the same user signs in again", async () => {
+    const { state } = server({ signedIn: true, routes });
+    const user = userEvent.setup();
+    await openAndAsk(user);
+    state.signedIn = false;
+    await user.click(screen.getByRole("tab", { name: "Documents" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    await signInAs(user, "asha", PASSWORD);
+    await screen.findByRole("complementary", { name: "Main menu" });
+    await user.click(screen.getByRole("tab", { name: "Chat" }));
+    expect(screen.getByText("Private answer.")).toBeTruthy();
   });
 });

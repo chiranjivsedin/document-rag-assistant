@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 
 import { getCurrentUser, onSessionEnded, signIn as postSignIn, signOut as postSignOut } from "../../api/client";
 import type { CurrentUser } from "../../api/types";
+import { clearChat } from "../chat/savedChat";
 
 export type AuthState =
   | { kind: "checking" } // asking the server who is signed in
@@ -17,6 +18,9 @@ interface Auth {
   signOut: () => Promise<void>;
   recheck: () => void;
 }
+
+// Written on Sign out, so the browser's other tabs (which share the session but not the saved chat) sign out too.
+const SIGNED_OUT_KEY = "rag-assistant-signed-out";
 
 const AuthContext = createContext<Auth | null>(null);
 
@@ -47,6 +51,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => onSessionEnded(null);
   }, []);
 
+  // Someone signed out in another tab: this tab's chat goes as well.
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== SIGNED_OUT_KEY || event.newValue === null) return;
+      clearChat();
+      setState({ kind: "signed-out", sessionEnded: false });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
   const signIn = useCallback(async (username: string, password: string) => {
     const user = await postSignIn(username, password);
     setState({ kind: "signed-in", user });
@@ -54,6 +69,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     await postSignOut();
+    clearChat(); // an expired session keeps the chat for the same user; signing out doesn't
+    try {
+      localStorage.setItem(SIGNED_OUT_KEY, String(Date.now()));
+    } catch {
+      // storage blocked: other tabs then find out at their next request
+    }
     setState({ kind: "signed-out", sessionEnded: false });
   }, []);
 

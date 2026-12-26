@@ -229,6 +229,64 @@ describe("App: chat across the shell", () => {
   });
 });
 
+describe("App: the open chat survives a reload", () => {
+  /** What a reload does: the page goes away and the app starts again in the same tab. */
+  async function reload() {
+    cleanup();
+    await renderApp();
+  }
+
+  const chatBodies = () => vi.mocked(globalThis.fetch).mock.calls
+    .filter(([url]) => url === "/chat")
+    .map((call) => JSON.parse(String((call as unknown as [string, RequestInit])[1].body)));
+
+  it("brings back the answers, the sidebar list, the filters and the follow-up context", async () => {
+    await renderApp();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^Version: / }));
+    await user.click(within(screen.getByRole("listbox", { name: "Version" })).getByRole("option", { name: "24.4" }));
+    await askQuestion(user, "First question?");
+    await reload();
+
+    expect(screen.getByText(/Kept answer/)).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "First question?" })).toBeTruthy();
+    await user.type(screen.getByLabelText("Question"), "And then?{Enter}");
+    await waitFor(() => expect(screen.getAllByText(/Kept answer/)).toHaveLength(2));
+    expect(chatBodies()[1]).toEqual({
+      question: "And then?", version: "24.4", history: [{ question: "First question?", answer: ANSWER.answer }],
+    });
+    expect(document.querySelectorAll("#turn-1, #turn-2")).toHaveLength(2); // the new question has its own id
+  });
+
+  it("shows a question that was still waiting as interrupted, and asks it again on request", async () => {
+    let answering = false;
+    vi.stubGlobal("fetch", signedIn(async (url) => {
+      if (url === "/chat" && !answering) return new Promise<Response>(() => {});
+      return Response.json(url === "/health" ? OK : url === "/tags" ? TAGS : ANSWER);
+    }));
+    await renderApp();
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Question"), "Slow one?{Enter}");
+    await screen.findByRole("button", { name: "Cancel" });
+    await reload();
+    expect(screen.getByText(/before this answer arrived/)).toBeTruthy();
+    expect(chatBodies()).toHaveLength(1); // never asked again by itself: a question costs money
+    answering = true;
+    await user.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(await screen.findByText(/Kept answer/)).toBeTruthy();
+  });
+
+  it("stays empty after New chat", async () => {
+    await renderApp();
+    const user = userEvent.setup();
+    await askQuestion(user, "Old question?");
+    await user.click(screen.getByRole("button", { name: "New chat" }));
+    await reload();
+    expect(screen.getByText("What would you like to know?")).toBeTruthy();
+    expect(screen.queryByText("This session")).toBeNull();
+  });
+});
+
 describe("App: theme and menu", () => {
   it("switches the theme and remembers it in this browser", async () => {
     await renderApp();
