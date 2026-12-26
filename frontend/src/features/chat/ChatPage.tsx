@@ -14,6 +14,7 @@ import { FilterChips, type FilterSelection } from "../../components/FilterChips"
 import { AlertIcon, ArrowUpIcon, ChecklistIcon, SparkIcon, TagIcon } from "../../components/Icons";
 import { activeValues, findCategory, labelFor, useTags } from "../tags/useTags";
 import { ChatTurn, turnElementId, type Turn } from "./ChatTurn";
+import { loadChat, saveChat } from "./savedChat";
 
 const MAX_QUESTION = 2000; // same limit as ChatRequest in src/rag/api/schemas.py
 const ALWAYS_SHOWN = [...BUILTIN_KEYS]; // the chips always in the composer; extra categories come via More filters
@@ -83,6 +84,7 @@ export interface HistoryItem {
 }
 
 interface Props {
+  username?: string; // whose chat this is: it is kept in the browser tab for them. Without it nothing is kept
   onHistoryChange?: (items: HistoryItem[]) => void;
   defaultPassages?: number; // how many the server uses unless the settings say otherwise (from /health)
   showTechnical?: boolean; // administrators: the gear (passages per answer), "top 3", "distance" and the model's name
@@ -109,8 +111,9 @@ export function recentTurns(turns: Turn[]): HistoryTurn[] {
     .map((turn) => ({ ...turn, answer: turn.answer.slice(0, MAX_HISTORY_ANSWER) }));
 }
 
-/** Ask questions through POST /chat. History lives in memory for this browser session only. */
+/** Ask questions through POST /chat. The open chat is kept in this browser tab only (see savedChat.ts). */
 export function ChatPage({
+  username,
   defaultPassages,
   showTechnical = true,
   onHistoryChange,
@@ -119,18 +122,23 @@ export function ChatPage({
   onUnavailable,
   onAnswered,
 }: Props) {
+  const [saved] = useState(() => (username ? loadChat(username) : null)); // the chat from before a reload
   const [question, setQuestion] = useState("");
-  const [filters, setFilters] = useState<FilterSelection>({}); // category key -> chosen codes; kept for the session
+  const [filters, setFilters] = useState<FilterSelection>(saved?.filters ?? {}); // category key -> chosen codes; kept for the session
   const tags = useTags();
-  const [k, setK] = useState<string | null>(null); // passages typed in the settings; null = the server's default
+  const [k, setK] = useState<string | null>(saved?.k ?? null); // passages typed in the settings; null = the server's default
   const [formError, setFormError] = useState<string | null>(null);
-  const [turns, setTurns] = useState<Turn[]>([]); // oldest first, like a conversation
+  const [turns, setTurns] = useState<Turn[]>(saved?.turns ?? []); // oldest first, like a conversation
   const controller = useRef<AbortController | null>(null);
-  const nextId = useRef(1);
+  const nextId = useRef((saved?.turns.at(-1)?.id ?? 0) + 1);
   const questionBox = useRef<HTMLTextAreaElement>(null);
   const latestId = turns.at(-1)?.id;
 
   useEffect(() => () => controller.current?.abort(), []);
+
+  useEffect(() => {
+    if (username) saveChat(username, { turns, filters, k });
+  }, [username, turns, filters, k]);
 
   // Report the asked questions (for the sidebar's Recent list); only new questions change it.
   const historyKey = turns.map((turn) => turn.id).join(",");

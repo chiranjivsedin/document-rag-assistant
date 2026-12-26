@@ -17,6 +17,7 @@ export type Turn = { id: number; request: ChatRequest; startedAt: number } & (
   | { status: "answered"; response: ChatResponse }
   | { status: "failed"; error: ErrorText }
   | { status: "cancelled" }
+  | { status: "interrupted" } // still waiting when the page was reloaded or the sign-in ended
 );
 
 interface Props {
@@ -63,7 +64,7 @@ export function turnElementId(id: number): string {
   return `turn-${id}`;
 }
 
-/** One question and what came back for it: waiting, an answer with sources, an error, or cancelled. */
+/** One question and what came back for it: waiting, an answer with sources, an error, cancelled or interrupted. */
 export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, defaultPassages, showTechnical = true }: Props) {
   const passages = showTechnical ? (turn.request.k ?? defaultPassages) : undefined;
   const comparison = turn.status === "answered" && Boolean(turn.response.comparison);
@@ -139,6 +140,18 @@ export function ChatTurn({ turn, categories = [], onCancel, onRetry, canRetry, d
             <span className="banner-body">
               Stopped waiting. The server may still finish this answer in the background. It then still counts
               as a question, and you may have to wait a moment before asking the next one.
+            </span>
+          </p>
+          {retry}
+        </div>
+      )}
+
+      {turn.status === "interrupted" && (
+        <div className="turn-problem">
+          <p className="banner banner-muted">
+            <InfoIcon />
+            <span className="banner-body">
+              The page was reloaded or your session ended before this answer arrived, so it can't be shown.
             </span>
           </p>
           {retry}

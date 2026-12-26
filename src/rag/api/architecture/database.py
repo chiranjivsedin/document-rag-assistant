@@ -176,7 +176,7 @@ DATABASE = Database(
             "then searches only those files. That is why changing such a tag needs no new indexing.",
         ]),
         Notes(title="What is not in the database", lines=[
-            "Chats. They exist only in the open page. Saving them is planned.",
+            "Chats. The open chat is kept only in the browser tab. Saving chats per user is planned.",
             "The original files. They stay in the documents folder.",
             "The question log. It is a separate file, and is off unless a setting names one.",
             "The progress of a running job. It is kept in memory and lost if the server restarts.",
