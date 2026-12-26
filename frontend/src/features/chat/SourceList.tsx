@@ -1,5 +1,5 @@
 import type { ChatSource } from "../../api/types";
-import { FileIcon } from "../../components/Icons";
+import { FileIcon, SmallCloseIcon } from "../../components/Icons";
 
 export function sourceElementId(turnId: number, number: number): string {
   return `turn-${turnId}-source-${number}`;
@@ -61,15 +61,16 @@ interface Props {
   sources: ChatSource[];
   cited: Set<number>;
   selected: number | null;
-  onSelect: (number: number) => void;
+  onSelect: (number: number, card: HTMLElement) => void; // the open one again: close it
+  onClose: () => void;
   showDistance: boolean;
 }
 
 /**
  * The passages an answer was built from: a strip of compact cards numbered like the [n] citations, and a preview
- * of the selected passage (chosen from a card or a citation).
+ * of the selected passage (chosen from a card or a citation; closed with its button, Esc, or the same card again).
  */
-export function SourceList({ turnId, sources, cited, selected, onSelect, showDistance }: Props) {
+export function SourceList({ turnId, sources, cited, selected, onSelect, onClose, showDistance }: Props) {
   const current = sources.find((source) => source.number === selected) ?? null;
 
   return (
@@ -94,7 +95,7 @@ export function SourceList({ turnId, sources, cited, selected, onSelect, showDis
               <button
                 type="button"
                 className={isCited ? "source-card is-cited" : "source-card"}
-                onClick={() => onSelect(source.number)}
+                onClick={(event) => onSelect(source.number, event.currentTarget)}
                 aria-pressed={source.number === selected}
               >
                 <span className="source-top">
@@ -110,13 +111,22 @@ export function SourceList({ turnId, sources, cited, selected, onSelect, showDis
       </ol>
 
       {current ? (
-        <div className="source-preview" id={previewElementId(turnId)} tabIndex={-1} aria-label={`Source ${current.number}`}>
+        <div
+          className="source-preview"
+          id={previewElementId(turnId)}
+          tabIndex={-1}
+          aria-label={`Source ${current.number}`}
+          onKeyDown={(event) => event.key === "Escape" && onClose()}
+        >
           <div className="preview-head">
             <FileIcon />
             <span className="source-path">
               <span className="source-dir">{splitPath(current.source)[0]}</span>
               <span className="source-file">{splitPath(current.source)[1]}</span>
             </span>
+            <button type="button" className="icon-button preview-close" onClick={onClose} aria-label="Close passage" title="Close (Esc)">
+              <SmallCloseIcon />
+            </button>
           </div>
           <ul className="tag-list" aria-label="Details">
             {tags(current, showDistance).map((tag) => (

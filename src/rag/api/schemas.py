@@ -120,6 +120,9 @@ class ChatResponse(BaseModel):
     question_version: str | None = Field(
         default=None, description="Set when no Version filter was chosen and the question names one version of the "
                                   "master list: only its documents were searched")
+    version_overruled: str | None = Field(
+        default=None, description="Set when the question names one version of the master list but the Version filter "
+                                  "is set to another: the filter's was searched, not this one")
     standalone_question: str | None = Field(
         default=None, description="Set when a follow-up question (sent with history) was rewritten into a complete "
                                   "question, or had the earlier question it is about added: what was searched and "

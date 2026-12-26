@@ -451,7 +451,7 @@ describe("ChatPage: citations and sources", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Source 2")));
   });
 
-  it("scrolls the Sources block into view on every activation, including the same citation again (regression)", async () => {
+  it("scrolls the Sources block into view on every activation, including another citation of the same source (regression)", async () => {
     answer(ANSWERED);
     const scrolled: Element[] = [];
     const original = Element.prototype.scrollIntoView;
@@ -464,15 +464,52 @@ describe("ChatPage: citations and sources", () => {
       await screen.findByText(/See also/);
       const sources = screen.getByRole("region", { name: "Sources" });
       scrolled.length = 0; // ignore the scroll to the new question
-      const citation = screen.getAllByRole("button", { name: "Show source 1" })[0];
+      const [citation, further] = screen.getAllByRole("button", { name: "Show source 1" });
       await user.click(citation);
       await waitFor(() => expect(scrolled).toContain(sources));
       scrolled.length = 0;
-      await user.click(citation);
+      await user.click(further);
+      expect(screen.getByLabelText("Source 1")).toBeTruthy();
       await waitFor(() => expect(scrolled).toContain(sources));
     } finally {
       Element.prototype.scrollIntoView = original;
     }
+  });
+
+  it("closes the passage on a second click on its card or citation", async () => {
+    answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    const user = await ask("Q?");
+    await screen.findByText(/See also/);
+    const citation = screen.getAllByRole("button", { name: "Show source 2" })[0];
+    const card = within(sourceCards()[1]).getByRole("button");
+    for (const opener of [citation, card]) {
+      await user.click(opener);
+      expect(screen.getByLabelText("Source 2")).toBeTruthy();
+      expect(citation.getAttribute("aria-expanded")).toBe("true");
+      await user.click(opener);
+      expect(screen.queryByLabelText("Source 2")).toBeNull();
+      expect(citation.getAttribute("aria-expanded")).toBe("false");
+      expect(card.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByText("Select a source or a citation to read the passage.")).toBeTruthy();
+    }
+    await user.click(citation);
+    await user.click(card); // the card always closes the open one
+    expect(screen.queryByLabelText("Source 2")).toBeNull();
+  });
+
+  it.each(["button", "Esc"])("closes the passage with its %s and puts focus back on what opened it", async (how) => {
+    answer(ANSWERED);
+    render(<ChatPage />, { wrapper });
+    const user = await ask("Q?");
+    await screen.findByText(/See also/);
+    const citation = screen.getAllByRole("button", { name: "Show source 1" })[1];
+    await user.click(citation);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Source 1")));
+    if (how === "Esc") await user.keyboard("{Escape}");
+    else await user.click(screen.getByRole("button", { name: "Close passage" }));
+    expect(screen.queryByLabelText("Source 1")).toBeNull();
+    expect(document.activeElement).toBe(citation);
   });
 
   it("points each citation at the passage it opens and names the file on hover", async () => {
@@ -695,22 +732,43 @@ describe("ChatPage: filters from the master lists", () => {
     ...more,
   });
 
+  const chip = (text: string) => within(screen.getByRole("list", { name: "Search scope" })).getByText(text);
+
   it.each([
-    [scope(), "Searched only Documentum documents, as named in your question."],
-    [scope({ chosen_by: "conversation" }), "Searched only Documentum documents, as this conversation is about."],
+    [scope(), "product Documentum", "Taken from your question"],
+    [scope({ chosen_by: "conversation" }), "product Documentum", "Taken from this conversation"],
     [scope({ products: [...scope().products, { code: "cm", label: "Content Management" }] }),
-      "Searched only Documentum and Content Management documents, as named in your question."],
-    [scope({ chosen_by: "filter", overruled: ["Content Management"] }),
-      "Searched only Documentum documents, as set in the Product filter. Your question also mentions Content " +
-        "Management: change the filter to search there."],
-    [scope({ unrecognised: ["InfoArchive"] }),
-      "Searched only Documentum documents, as named in your question. InfoArchive isn't a product in this library."],
-  ])("says which products were searched", async (product_scope, text) => {
+      "products Documentum and Content Management", "Taken from your question"],
+  ])("shows the products searched as a chip that says where they came from, and no line", async (product_scope, text, from) => {
     answer({ ...ANSWERED, product_scope });
-    render(<ChatPage />, { wrapper });
+    const { container } = render(<ChatPage />, { wrapper });
     await ask("Which databases are supported?");
+    await screen.findByText(/^Answered by/);
+    expect(chip(text).getAttribute("title")).toBe(from);
+    expect(chip(text).textContent).toBe(`${text}, ${from.replace("Taken ", "")}`); // for screen readers
+    expect(screen.queryByText("all documents")).toBeNull();
+    expect(container.textContent).not.toMatch(/Searched only|filter is set|in this library/);
+  });
+
+  it.each([
+    [{ product_scope: scope({ chosen_by: "filter", overruled: ["Content Management"] }) },
+      "Your question mentions Content Management, but the Product filter is set to Documentum. Change the filter to search there."],
+    [{ product_scope: scope({ unrecognised: ["InfoArchive"] }) },
+      "InfoArchive isn't a product in this library. Only Documentum documents were searched."],
+    [{ version_overruled: "24.4" },
+      "Your question mentions version 24.4, but the Version filter is set to 1.0. Change the filter to search there."],
+  ])("warns when something the question names was not searched, also without an answer", async (more, text) => {
+    answer({ ...ANSWERED, ...more });
+    const { unmount } = render(<ChatPage />, { wrapper });
+    await ask("Which databases are supported?", { version: "1.0" });
     expect(await screen.findByText(text)).toBeTruthy();
-    expect(within(screen.getByRole("list", { name: "Search scope" })).queryByText("all documents")).toBeNull();
+    expect(chip("version 1.0").getAttribute("title")).toBeNull(); // the filter set it
+    unmount();
+
+    answer({ ...ANSWERED, ...more, no_answer: true, answer: NO_ANSWER, sources: [] });
+    render(<ChatPage />, { wrapper });
+    await ask("Which databases are supported?", { version: "1.0" });
+    expect(await screen.findByText(text)).toBeTruthy();
   });
 
   it("names the product when its documents have no answer", async () => {
@@ -718,7 +776,6 @@ describe("ChatPage: filters from the master lists", () => {
     render(<ChatPage />, { wrapper });
     await ask("Which databases does Documentum support?");
     expect(await screen.findByText("No answer found in the Documentum documents.")).toBeTruthy();
-    expect(screen.getByText(/^Searched only Documentum documents/)).toBeTruthy();
   });
 
   it("shows no product line when the whole library was searched", async () => {
@@ -819,8 +876,10 @@ describe("ChatPage, the version hint", () => {
     answer({ ...fromVersions("24.4"), question_version: "24.4" });
     const { unmount } = render(<ChatPage />, { wrapper });
     await ask("What is deprecated in 24.4?");
-    await screen.findByText("Searched only version 24.4, the one your question is about.");
-    expect(within(screen.getByRole("list", { name: "Search scope" })).getByText("version 24.4")).toBeTruthy();
+    await screen.findByText(/^Answered by/);
+    const chip = within(screen.getByRole("list", { name: "Search scope" })).getByText("version 24.4");
+    expect(chip.getAttribute("title")).toBe("Taken from your question");
+    expect(screen.queryByText(/Searched only/)).toBeNull();
     expect(screen.queryByText(/No version selected/)).toBeNull();
     unmount();
 
