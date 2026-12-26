@@ -1,14 +1,19 @@
 """Turn a follow-up question ("And in 23.4?", "What replaces it?") into a complete one, using the conversation.
 
 The complete question is what gets searched (and recognised as a version comparison): a follow-up's own words
-rarely find the right passages. A small model writes it; code then checks the result and keeps the question as asked
-whenever something is off, so a bad rewrite can make a follow-up no better, never worse than without this step:
+rarely find the right passages. A small model writes it; code then checks the result and never searches one that is off:
 
 - the model fails, times out, or replies with nothing, several lines or something far longer than a question;
+- the reply is a statement where a question was asked: small models tend to answer, or repeat the last answer;
+- the reply lost most of the key words of the question, so it asks something else;
 - the reply names a version or a product (from the master list) that is in neither the question nor the conversation;
 - the question names its own version or product and the reply adds others from the conversation (a new topic must not
   inherit the old one), unless the question compares ("since", "compared with", ...);
 - the reply replaces the product the question names with another one.
+
+A refused rewrite leaves the question as asked. When the reply was unusable and the question is a short one that names
+no product or version of its own ("What are the prerequisites?"), the earlier question it follows is added instead:
+"What are the prerequisites? (about: How do I install Content Management 26.2?)".
 """
 
 import logging
@@ -28,6 +33,10 @@ logger = logging.getLogger(__name__)
 ANSWER_CHARS = 800
 # The longest acceptable rewrite: a question, not an essay.
 MAX_REWRITE_CHARS = 400
+# The most of the earlier questions added to a follow-up whose rewrite was refused.
+MAX_ABOUT_CHARS = 300
+# A question with more key words than this says enough by itself, and may well start a new topic.
+MAX_SHORT_WORDS = 3
 
 SYSTEM = """You rewrite the last question of a conversation about OpenText product documentation so that it can be \
 understood on its own, without the conversation.
@@ -51,12 +60,35 @@ _VERSION = re.compile(r"(?<![\w.])v?(\d+(?:\.\d+)+)(?!\d)(?!\.\d)", re.IGNORECAS
 _RELATING = re.compile(r"\b(compar\w*|since|after|before|between|differ\w*|vs\.?|versus|than|same)\b", re.IGNORECASE)
 _LABEL = re.compile(r"^(?:standalone|rewritten|complete|last)?\s*question\s*:\s*", re.IGNORECASE)
 _CITATION = re.compile(r"\s*\[\d+(?:\s*[,\u2013-]\s*\d+)*\]")
+# How a question or a request starts, for one written without a question mark.
+_ASKS = re.compile(r"(?:what|which|who|whose|when|where|why|how|is|are|was|were|do|does|did|can|could|should|would|will|"
+                   r"has|have|must|may|list|show|tell|explain|describe|give|compare|find|summari[sz]e)\b", re.IGNORECASE)
+# "that setting", "the same option": the rewrite puts what it refers to in its place, so the noun may go.
+_REFERENCE = re.compile(r"\b(?:that|this|these|those|same)\s+\w+", re.IGNORECASE)
+_WORD = re.compile(r"[^\W\d_]\w+")
+_ENDING = re.compile(r"(?:ations?|ments?|ions?|ing|ed|es|s|e)$")
+# Words a good rewrite may drop or replace: grammar, references to the conversation, ways of asking and comparing.
+_COMMON = frozenset("""
+    what which who whose when where why how is are was were be been being am do does did done can could should would
+    will shall has have had having must may might the an and or but if then so not no yes of in on at to from by for
+    with without about into onto as than there here it its itself they them their he she his her we us our you your my
+    me one ones this that these those same such other others another else both each any some all only own first second
+    third last next previous earlier above below former latter also too still again just even exactly really actually
+    please thanks ok okay more most less much many detail details example examples mean means meaning tell show give
+    explain describe list find get see know want need elaborate summarise summarize thing things way kind
+    version versions release releases compare compared comparison differ different difference differences since between
+    before after versus vs change changes changed instead work works
+""".split())
+# Refused because the reply is no usable question at all, so it says nothing about what the follow-up is about.
+# With the other reasons the model read a version or a product into it: adding an earlier one could be just as wrong.
+_UNUSABLE = frozenset({"failed", "empty", "not one line", "too long", "not a question", "lost the question's words"})
 
 
 @dataclass(frozen=True)
 class Rewrite:
-    """The question to search and answer with. `rewritten` is False when it is the question as asked; `reason` then
-    says why (None for a first question, which needs no rewrite)."""
+    """The question to search and answer with. `rewritten` is False when it is the question as asked. `reason` says why
+    the model's rewrite isn't used (None when it is, and for a first question, which needs none); with `rewritten` True
+    the question is then the one asked plus the earlier question it is about."""
 
     question: str
     rewritten: bool
@@ -65,21 +97,45 @@ class Rewrite:
 
 def condense(question: str, history: Sequence[ConversationTurn], chat_model: BaseChatModel,
              products: Iterable[str] = ()) -> Rewrite:
-    """The follow-up `question` rewritten as a complete question, or the question as asked (see the module doc).
+    """The follow-up `question` as a complete question, or as asked (see the module doc).
     `products`: the master list's product codes and labels, to catch a product the model brought in from nowhere."""
     if not history:
         return Rewrite(question, False)
+    products = list(products)
     try:
         reply = chat_model.invoke(_prompt(question, history)).content
     except Exception as error:  # any failure (timeout, outage, refusal) costs the follow-up nothing
-        logger.warning("Rewriting a follow-up question failed (%s); searching the question as asked",
-                       type(error).__name__)
-        return Rewrite(question, False, "failed")
+        logger.warning("Rewriting a follow-up question failed (%s)", type(error).__name__)
+        return _refused(question, history, products, "failed")
     candidate = _clean(reply if isinstance(reply, str) else str(reply))
-    reason = _problem(question, candidate, history, list(products))
+    reason = _problem(question, candidate, history, products)
     if reason is not None:
-        return Rewrite(question, False, reason)
+        if reason != "unchanged":
+            logger.info("Refused the rewrite of a follow-up question: %s", reason)  # never the text itself
+        return _refused(question, history, products, reason)
     return Rewrite(candidate, True)
+
+
+def _refused(question: str, history: Sequence[ConversationTurn], products: list[str], reason: str) -> Rewrite:
+    """What to search instead of a refused rewrite: the question with what it is about, or as asked."""
+    if (reason not in _UNUSABLE or _versions(question) or _products(question, products)
+            or len(_key_words(question)) > MAX_SHORT_WORDS):
+        return Rewrite(question, False, reason)
+    return Rewrite(f"{question.strip()} (about: {_about(history, products)})", True, reason)
+
+
+def _about(history: Sequence[ConversationTurn], products: list[str]) -> str:
+    """The last question, after the ones before it for as long as it says little itself: "What are the prerequisites?"
+    is about the question it followed, and so is a reply that is only a product's name."""
+    asked: list[str] = []
+    for turn in reversed(history):
+        asked.insert(0, re.sub(r"\s+", " ", turn.question).strip())
+        names = _products(turn.question, products)
+        rest = _key_words(turn.question) - {_stem(word) for name in names for word in name.split()}
+        if len(rest) >= MAX_SHORT_WORDS or (rest and (names or _versions(turn.question))):
+            break
+    text = " ".join(asked)
+    return text if len(text) <= MAX_ABOUT_CHARS else text[:MAX_ABOUT_CHARS].rsplit(" ", 1)[0] + " ..."
 
 
 def _prompt(question: str, history: Sequence[ConversationTurn]) -> list:
@@ -110,6 +166,8 @@ def _problem(question: str, candidate: str, history: Sequence[ConversationTurn],
         return "too long"
     if _same(candidate, question):
         return "unchanged"
+    if _is_question(question) and not _is_question(candidate):
+        return "not a question"
     earlier = " ".join(f"{turn.question} {turn.answer}" for turn in history)
     relating = bool(_RELATING.search(question))
     for kind, find in (("version", _versions), ("product", lambda text: _products(text, products))):
@@ -120,6 +178,10 @@ def _problem(question: str, candidate: str, history: Sequence[ConversationTurn],
             return f"kept the question's {kind}"
         if kind == "product" and asked - named and named - asked:
             return "replaced the question's product"
+    words = _key_words(_REFERENCE.sub(" ", question))
+    kept = _key_words(candidate)
+    if 2 * sum(any(_alike(word, other) for other in kept) for word in words) < len(words):
+        return "lost the question's words"
     return None
 
 
@@ -127,6 +189,26 @@ def _same(a: str, b: str) -> bool:
     def norm(text: str) -> str:
         return re.sub(r"\s+", " ", text).strip(" ?!.").casefold()
     return norm(a) == norm(b)
+
+
+def _is_question(text: str) -> bool:
+    text = text.strip()
+    return text.endswith(("?", "\uff1f", "\u061f")) or _ASKS.match(text) is not None
+
+
+def _key_words(text: str) -> set[str]:
+    """The words that say what a question is about, without their endings."""
+    return {_stem(word) for word in _WORD.findall(text.casefold()) if word not in _COMMON}
+
+
+def _stem(word: str) -> str:
+    stem = _ENDING.sub("", word.casefold())
+    return stem if len(stem) >= 3 else word.casefold()
+
+
+def _alike(a: str, b: str) -> bool:
+    """The same word in another form: "install" and "installation", "deprecated" and "deprecation"."""
+    return a == b or (min(len(a), len(b)) >= 3 and (a.startswith(b) or b.startswith(a)))
 
 
 def _versions(text: str) -> set[str]:

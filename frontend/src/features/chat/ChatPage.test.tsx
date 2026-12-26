@@ -970,6 +970,14 @@ describe("ChatPage, the question a follow-up was searched as", () => {
     expect(screen.queryByText(/Searched for/)).toBeNull();
   });
 
+  it("leaves a long one out, so it never pushes the answer down", async () => {
+    answer({ ...ANSWERED, standalone_question: `What is deprecated ${"and removed ".repeat(10)}in 23.4?` });
+    render(<ChatPage />, { wrapper });
+    await ask("And in 23.4?");
+    await screen.findByText("Answered by gemma3:4b in 18.4 s");
+    expect(screen.queryByText(/Searched for/)).toBeNull();
+  });
+
   it("also shows it on a no-answer reply, where a wrong rewrite matters most", async () => {
     answer({ answer: NO_ANSWER, no_answer: true, sources: [], model: "gemma3:4b", elapsed_ms: 900,
       standalone_question: REWRITTEN });

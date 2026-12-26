@@ -104,6 +104,12 @@
       {"question": "What is different from 23.4?",
        "expect": {"contains": [["23.4"], ["24.4"]], "rewritten": true, "comparison": true}}
     ]},
+    {"id": "short-question-after-steps", "turns": [
+      {"question": "How do I install Content Management 26.2?",
+       "answer": "To install Content Management 26.2, you must stop all Content Server services [1]. Create a backup of the system before applying the patch [1][2]. Unpack the patch and place the package in OTHOME [1][2]."},
+      {"question": "What are the prerequisites?",
+       "expect": {"contains": [["prerequisite"], ["install"], ["26.2"]], "rewritten": true, "comparison": false}}
+    ]},
     {"id": "why", "turns": [
       {"question": "Is Java 17 still supported in Content Management 24.4?",
        "answer": "No: Java 17 is deprecated in 24.4; use Java 21 instead [1]."},

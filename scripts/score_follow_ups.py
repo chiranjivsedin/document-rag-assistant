@@ -1,7 +1,7 @@
 """Score how follow-up questions are rewritten (rag.generation.rewrite) against a multi-turn test set.
 
 Only the rewrite step runs: no search, no answer. Each scored turn is rewritten with the conversation before it, as
-the API would do, and the question finally searched (rewritten, or as asked when a check refused the rewrite) is
+the API would do, and the question finally searched (rewritten, or what replaces a rewrite the checks refused) is
 checked against the turn's expectations.
 
     .venv/Scripts/python.exe scripts/score_follow_ups.py tests/data/follow_ups.json [--only ID] [--max-calls N]
@@ -109,8 +109,8 @@ def main(argv: list[str] | None = None) -> int:
                                 "rewritten": outcome.rewritten, "reason": outcome.reason,
                                 "error": model.last_error, "problems": problems})
                 mark = "PASS" if not problems else "FAIL"
-                note = f"  [kept: {outcome.reason}{', ' + model.last_error if model.last_error else ''}]" \
-                    if not outcome.rewritten else ""
+                note = f"  [{'refused' if outcome.rewritten else 'kept'}: {outcome.reason}" \
+                       f"{', ' + model.last_error if model.last_error else ''}]" if outcome.reason else ""
                 print(f"{mark}  {conversation['id']}: {turn['question']!r}\n      -> {outcome.question!r}{note}")
                 for problem in problems:
                     print(f"      ! {problem}")

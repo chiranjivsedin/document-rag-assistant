@@ -192,10 +192,12 @@ function versionHint(response: ChatResponse): string | null {
   return `No version selected: these passages come from ${joinNames(versions)}. Choose a version for exact facts.`;
 }
 
+const MAX_SEARCHED_FOR = 120; // characters: about one line; a longer text would push the answer down
+
 /** A follow-up the server rewrote into a complete question: what it searched for, so a wrong rewrite is visible and
- * the person can ask again in full. Plain text (React escapes it). */
+ * the person can ask again in full. Left out when it is long. Plain text (React escapes it). */
 function SearchedFor({ question }: { question?: string | null }) {
-  if (!question) return null;
+  if (!question || question.length > MAX_SEARCHED_FOR) return null;
   return <p className="hint searched-for">Searched for: “{question}”</p>;
 }
 

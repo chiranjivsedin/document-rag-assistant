@@ -122,7 +122,8 @@ class ChatResponse(BaseModel):
                                   "master list: only its documents were searched")
     standalone_question: str | None = Field(
         default=None, description="Set when a follow-up question (sent with history) was rewritten into a complete "
-                                  "question: what was searched and answered. None = the question as asked")
+                                  "question, or had the earlier question it is about added: what was searched and "
+                                  "answered. None = the question as asked")
 
 
 class FailedFileBody(BaseModel):
