@@ -73,6 +73,17 @@ describe("ChangePasswordDialog", () => {
     expect((screen.getByLabelText("Current password") as HTMLInputElement).value).toBe("");
   });
 
+  it("says how long to wait after too many wrong current passwords", async () => {
+    reply(429, { detail: "Too many wrong passwords. Try again in 15 minutes." });
+    const user = userEvent.setup();
+    render(<ChangePasswordDialog username="asha" onClose={() => {}} />);
+    await fill(user, "not my password", NEXT);
+    await user.click(screen.getByRole("button", { name: "Change password" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Not changed. Too many wrong passwords. Try again in 15 minutes.",
+    );
+  });
+
   it("closes with Cancel or Escape", async () => {
     const onClose = vi.fn();
     const user = userEvent.setup();

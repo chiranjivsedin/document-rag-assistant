@@ -218,6 +218,14 @@ def test_session_settings():
             get_settings({"SESSION_HOURS": bad})
 
 
+def test_the_trusted_proxy_count():
+    assert get_settings({}).trusted_proxy_count == 0
+    assert get_settings({"TRUSTED_PROXY_COUNT": "1"}).trusted_proxy_count == 1
+    for bad in ("-1", "11"):
+        with pytest.raises(ValueError, match="TRUSTED_PROXY_COUNT"):
+            get_settings({"TRUSTED_PROXY_COUNT": bad})
+
+
 def test_follow_ups_are_on_and_rewritten_by_the_answering_model_with_ollama():
     s = get_settings({})
     assert (s.follow_ups, s.rewrite_model) == (True, "gemma3:4b")

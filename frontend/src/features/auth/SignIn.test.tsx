@@ -128,6 +128,20 @@ describe("Signing in", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("Can't reach the server."));
   });
 
+  it("says how long to wait after too many wrong passwords", async () => {
+    server();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Sign in" });
+    const refused = { detail: "Too many failed sign-in attempts. Try again in 15 minutes." };
+    vi.mocked(globalThis.fetch).mockImplementationOnce(async () =>
+      Response.json(refused, { status: 429, headers: { "Retry-After": "900" } }),
+    );
+    await signInAs(user, "asha", PASSWORD);
+    expect((await screen.findByRole("alert")).textContent).toContain(refused.detail);
+    expect((screen.getByLabelText("Password") as HTMLInputElement).value).toBe("");
+  });
+
   it("opens straight into the app when the session is still valid", async () => {
     const { fetch } = server({ signedIn: true });
     render(<App />);

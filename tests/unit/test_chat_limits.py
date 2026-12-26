@@ -154,7 +154,8 @@ def test_zero_turns_a_limit_off(counts, clock):
 def test_one_question_at_a_time(counts, clock):
     chat = limits(counts, clock)
     with chat.question(USER):
-        assert "still being answered" in str(refusal(chat))
+        assert str(refusal(chat)) == ("Your previous question is still being answered, even if you cancelled it or "
+                                      "reloaded the page. Try again when it has finished.")
         ask(chat, OTHER)
     ask(chat)
 

@@ -207,7 +207,8 @@ OVERVIEW = Overview(
         Feature(name="Deployment", status="partial",
                 note="The API can serve the web app on a server, but there is no automated deployment yet."),
         Feature(name="Saved chats", status="planned", note="The open chat survives a reload, but there is no list of earlier chats."),
-        Feature(name="Sign-in lockout", status="planned", note="Repeated wrong passwords don't block an account yet."),
+        Feature(name="Sign-in lockout", status="built",
+                note="Repeated wrong passwords block further tries for up to 15 minutes."),
         Feature(name="Audit log", status="planned", note="There is no record of who changed what."),
         Feature(name="Chat limits", status="built",
                 note="With Claude, each user can ask 50 questions a day and 5 a minute, one at a time. "

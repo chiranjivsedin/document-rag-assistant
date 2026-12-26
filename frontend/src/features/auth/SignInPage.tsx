@@ -103,7 +103,7 @@ function signInProblem(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 401) return error.detail; // "Wrong username or password."
     if (error.status === 422) return "Enter a username and a password.";
-    return error.detail; // e.g. 503 "Sign-in is unavailable right now. Try again shortly."
+    return error.detail; // e.g. 429 "Too many failed sign-in attempts. Try again in 15 minutes."
   }
   if (error instanceof ApiUnreachableError) return "Can't reach the server. Check your connection and try again.";
   return "Sign-in failed. Try again.";

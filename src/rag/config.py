@@ -71,6 +71,9 @@ class Settings:
     # only over HTTPS; browsers also accept it on http://localhost and http://127.0.0.1 during development).
     session_hours: int = 8
     session_cookie_secure: bool = True
+    # How many proxies stand between the internet and this app; tells sign-in limits where the visitor's address is in
+    # X-Forwarded-For (rag.auth.attempts.client_address). 0 = none, the header is ignored.
+    trusted_proxy_count: int = 0
     # Follow-up questions (rag.generation.rewrite): with an earlier turn sent along, the question is first rewritten
     # into a complete one by rewrite_model (same provider as LLM_PROVIDER). Off = every question is searched as asked.
     follow_ups: bool = True
@@ -122,6 +125,7 @@ def get_settings(env: Mapping[str, str] | None = None) -> Settings:
         embedding_threads=_int(env, "EMBEDDING_THREADS", 0) or None,
         session_hours=_int(env, "SESSION_HOURS", 8),
         session_cookie_secure=_bool(env, "SESSION_COOKIE_SECURE", True),
+        trusted_proxy_count=_int(env, "TRUSTED_PROXY_COUNT", 0),
         follow_ups=_bool(env, "FOLLOW_UPS", True),
         rewrite_model=((env.get("REWRITE_MODEL") or "").strip() or DEFAULT_REWRITE_MODELS.get(llm_provider)
                        or env.get("LLM_MODEL") or DEFAULT_LLM_MODELS.get(llm_provider, "")),
@@ -210,6 +214,8 @@ def _validate(s: Settings) -> None:
         raise ValueError("EMBEDDING_THREADS must be 0 (all CPU threads) or more")
     if not 1 <= s.session_hours <= 168:
         raise ValueError("SESSION_HOURS must be from 1 to 168 (a week)")
+    if not 0 <= s.trusted_proxy_count <= 10:
+        raise ValueError("TRUSTED_PROXY_COUNT must be from 0 (no proxy in front) to 10")
     if not 1 <= s.passages_per_question <= MAX_PASSAGES:
         raise ValueError(f"PASSAGES_PER_QUESTION must be from 1 to {MAX_PASSAGES}")
     for name, limit in (("CHAT_DAILY_LIMIT", s.chat_daily_limit), ("CHAT_PER_MINUTE_LIMIT", s.chat_per_minute_limit)):
