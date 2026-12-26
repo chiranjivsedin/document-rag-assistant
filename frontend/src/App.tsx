@@ -240,7 +240,7 @@ function AppShell({ user }: { user: CurrentUser }) {
 
         {history.length > 0 && (
           <div className="recent">
-            <h2 className="sidebar-heading">This session</h2>
+            <h2 className="sidebar-heading">Questions in this chat</h2>
             <ul>
               {/* Every question, newest first; a long list scrolls (see .recent ul in styles.css). */}
               {[...history]

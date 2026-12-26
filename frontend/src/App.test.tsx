@@ -221,11 +221,11 @@ describe("App: chat across the shell", () => {
     await renderApp();
     const user = userEvent.setup();
     await askQuestion(user, "Old question?");
-    expect(screen.getByText("This session")).toBeTruthy();
+    expect(screen.getByText("Questions in this chat")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "New chat" }));
     expect(screen.getByText("What would you like to know?")).toBeTruthy();
     expect(screen.queryByText(/Kept answer/)).toBeNull();
-    expect(screen.queryByText("This session")).toBeNull();
+    expect(screen.queryByText("Questions in this chat")).toBeNull();
   });
 });
 
@@ -283,7 +283,7 @@ describe("App: the open chat survives a reload", () => {
     await user.click(screen.getByRole("button", { name: "New chat" }));
     await reload();
     expect(screen.getByText("What would you like to know?")).toBeTruthy();
-    expect(screen.queryByText("This session")).toBeNull();
+    expect(screen.queryByText("Questions in this chat")).toBeNull();
   });
 });
 
